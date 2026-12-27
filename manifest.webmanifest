@@ -1,6 +1,6 @@
 {
-  "name": "my-sst-invoice",
-  "short_name": "my-sst-invoice",
+  "name": "MY SST 8%/6% Invoice",
+  "short_name": "MY SST Invoice",
   "lang": "en",
   "start_url": "./",
   "scope": "./",

@@ -1,41 +1,52 @@
 # my-sst-invoice 接手紀錄
 
-## 施工前查核與適用條件
+## 專案定位與首發狀態
 
-- 記錄查核日期、規範摘要、上次差異、適用要求及驗收證據。確認主要裝置、必要硬體、公開範圍、行動輸入、高頻手持、實物參考、Siri、多份安裝及啟動設定。
-- 逐項區分不適用、核准特例、暫緩、未驗收。記錄要求編號、原因、核准依據、限制、替代驗收與重新檢討時機。
+- **Slug / 資料夾**：`my-sst-invoice`（`C:\projects\webApp\my-sst-invoice`）
+- **顯示名稱**：MY SST 8%/6% Invoice（繁中：馬來西亞 SST 8%·6% 發票拆算）
+- **地區分類**：**(A) 類硬法規／硬格式地區限定 App**，`data-region="MY"`（Malaysia）
+- **當前版本**：`v001 · Beta`（`version.js` = `v001`，頁首純文字 `v001 · Beta by TaiOne`）
+- **發布狀態**：**已完成本機 `git commit` 並登記 Local 清單，待「GH 發布員」統一單線建倉、推送、啟用 GitHub Pages 與投遞 `directory-queue`（未執行 `gh repo create` 或 `git push`）**
 
-## 預覽編號
+## 硬防線與評審團 2.1 驗收紀錄（2026-12-27）
 
-使用 node tools/prepare-preview.mjs 預先編號並重建離線檔，記錄正式版與本輪預覽號。反覆預覽、提交、重試及發布均沿用本輪號碼。
+- `node tools/prepare-preview.mjs`：`v001` 離線單檔 `offline.html` 同步建置通過。
+- `node --test tools/verify.mjs`：**22 / 22 PASS**（含 `(A)` 類 `[ms, en]` 語系回退、18 語系 `directory-names.json`、`LAW_META` 與 `reviewDue` 檢查、整數 `sen` 零尾差守恆、`Date.UTC()` 跨 DST 測試、CSV UTF-8 BOM 與公式注入跳脫、`#moreApps`／`#language` 位置檢查、離線白名單與 SW 一致性）。
+- `node ../webapp-kit/tools/stability-lint.mjs . --strict`：**0 error(s), 0 warn(s)**。
+- `node ../webapp-kit/tools/stability-smoke.mjs .`：**8 / 8 gates PASS**（Headless Edge CDP 隔離上下文，`Browser.setDownloadBehavior: deny`）。
+- **獨立唯讀評審團 2.1 雙端實機複驗**：
+  - 第 1 輪：84 / 100（發現手機首屏 `#heroCard` 落於折線下、`#toast` 誤放底部、`@media print` 缺 `[hidden]` 保護等 3 項 P1）→ 已全數修繕並重跑硬防線與重拍雙端截圖。
+  - 第 2 輪（最終）：**92 / 100（建議放行 GO）**｜**P0 = 0，P1 = 0**｜合規底線 `R105 / R110 / R099 / R127 / R053 / R130` **6 項全 Pass**。
+  - 雙端實測數據：`1280×800` `shRatio = 1.04`（範例模式 `1.29`）、`390×844` `<header>` `44px`（`≤ 56px`）、無水平溢位、`shRatio = 1.29`（A4 預覽分頁 `1.11`）、`@media print` 實機探測 `#docScRow[hidden]` 維持 `display: none` 僅印出 `#invoiceSheet`。
 
-## 歷史版本
+## 公開清單 18 語系一句話自然簡介草稿（R040）
 
-- 「？」→「歷史版本」按需讀取 history/index.json。先列最近三個較舊版本，可展開全部。開啟另分頁並只傳語言，下載相同的固定 HTML。各版本儲存鍵分開，不替換目前頁面或安裝版本，不快取整套歷史檔。
-- 發布前確認前次遠端提交對應成功發布的版本。tools/publish.mjs 在確認預覽號後以 tools/history.mjs 擷取該提交的 offline.html、版號與原始授權。首版空清單，往後只補缺版。回補前逐版核對推送或部署紀錄、授權及儲存方式。重大風險版列入 tools/blocked-versions.json，移除索引項目和對應檔案並驗證。
+| 語系 | 公開顯示名稱（`tools/directory-names.json`） | 一句話自然簡介草稿 |
+| --- | --- | --- |
+| `en` | MY SST 8% & 6% Invoice (Malaysia) | Calculate Malaysia 8%/6% Service Tax and 10%/5% Sales Tax inclusive or exclusive invoices and print clean A4 breakdowns offline. |
+| `zh-TW` | 馬來西亞 SST 8%·6% 發票拆算 | 離線拆算馬來西亞 8%/6% 服務稅與 10%/5% 銷售稅的含稅／未稅發票金額，並直接列印 A4 稅務明細。 |
+| `zh-CN` | 马来西亚 SST 8%·6% 发票拆算 | 离线拆算马来西亚 8%/6% 服务税与 10%/5% 销售税的含税/未税发票金额，并直接打印 A4 税务明细。 |
+| `ja` | マレーシア SST 8%·6% 請求書計算 | マレーシアのサービス税（8%/6%）と売上税（10%/5%）の税込・税抜をオフラインで逆算し、A4請求書を印刷できます。 |
+| `ko` | 말레이시아 SST 8%·6% 인보이스 계산기 | 말레이시아 서비스세(8%/6%)와 판매세(10%/5%)의 포함·별도 금액을 오프라인으로 계산하고 A4 인보이스로 인쇄합니다. |
+| `es` | Factura SST 8% y 6% (Malasia) | Calcula facturas con o sin impuesto SST de Malasia (8%/6% servicios y 10%/5% ventas) e imprime hojas A4 sin conexión. |
+| `pt` | Fatura SST 8% e 6% (Malásia) | Calcule faturas com ou sem imposto SST da Malásia (8%/6% serviços e 10%/5% vendas) e imprima em A4 offline. |
+| `fr` | Facture SST 8% & 6% (Malaisie) | Calculez hors taxes ou TTC la taxe SST de Malaisie (8%/6% services, 10%/5% ventes) et imprimez une facture A4 hors ligne. |
+| `de` | MY SST 8% & 6% Rechner (Malaysia) | Berechnen Sie malaysische SST-Rechnungen (8%/6% Service Tax, 10%/5% Sales Tax) inkl./exkl. Steuer offline mit A4-Druck. |
+| `it` | Fattura SST 8% e 6% (Malesia) | Calcola fatture con o senza SST della Malesia (8%/6% servizi, 10%/5% vendite) e stampa il riepilogo A4 offline. |
+| `ru` | Счёт SST 8% и 6% (Малайзия) | Офлайн-расчёт налогов SST Малайзии (8%/6% на услуги и 10%/5% с продаж) с пересчётом и печатью счёта A4. |
+| `tr` | MY SST 8% ve 6% Fatura (Malezya) | Malezya 8%/6% Hizmet Vergisi ve 10%/5% Satış Vergisi dahil/hariç faturalarını çevrimdışı hesaplayın ve A4 yazdırın. |
+| `ar` | فاتورة SST 8% و6% (ماليزيا) | احسب فواتير ضريبة SST الماليزية (8%/6% للخدمات و10%/5% للمبيعات) شاملة أو غير شاملة للضريبة واطبعها بصيغة A4 دون إنترنت. |
+| `hi` | मलेशिया SST 8%·6% चालान कैलकुलेटर | मलेशिया के 8%/6% सेवा कर और 10%/5% बिक्री कर सहित या रहित चालान ऑफ़लाइन गणना करें और A4 शीट प्रिंट करें। |
+| `bn` | মালয়েশিয়া SST 8%·6% ইনভয়েস ক্যালকুলেটর | মালয়েশিয়ার ৮%/৬% সার্ভিস ট্যাক্স ও ১০%/৫% সেলস ট্যাক্সসহ বা ছাড়া ইনভয়েস অফলাইনে হিসাব করুন এবং A4 প্রিন্ট করুন। |
+| `id` | Faktur SST 8% & 6% (Malaysia) | Hitung faktur pajak SST Malaysia (8%/6% jasa & 10%/5% penjualan) inklusif/eksklusif dan cetak format A4 secara luring. |
+| `vi` | Hóa đơn SST 8% & 6% (Malaysia) | Tính hóa đơn thuế SST Malaysia (8%/6% dịch vụ & 10%/5% bán hàng) gồm hoặc chưa gồm thuế và in A4 ngoại tuyến. |
+| `th` | คำนวณใบแจ้งหนี้ SST 8%·6% (มาเลเซีย) | คำนวณใบแจ้งหนี้ภาษี SST มาเลเซีย (บริการ 8%/6% และขาย 10%/5%) ทั้งรวมและไม่รวมภาษี พร้อมพิมพ์ใบแจ้งหนี้ A4 แบบออฟไลน์ |
 
-## 正式站瀏覽統計
+## 後續轉正式版（摘除 Beta）待辦清單
 
-- 使用 taione 的 GoatCounter，限定正式站 /my-sst-invoice/ 及其 index.html。線上頂層頁面可見時只計一次，僅傳固定路徑、固定標題及隨機防快取值。不載入第三方統計腳本。此設定取代先前統計相關紀錄，搜尋驗證維持原狀。
-- 執行 node --test tools/verify.mjs 檢查私人參數隔離及離線、預覽、其他路徑不計數。發布時另核對正式請求，後台收件須獨立確認。
-
-## 共用測試清單
-
-依 webapp-kit 的 publishing.md 把 my-sst-invoice 登記到所有 App 共用的 webApps.html。測試及發布後刷新該列，確認 Local 和 GitHub Pages 連結及版本。此處記錄是否已同步，私人網路位址只留在本機。
-
-## GitHub 公開目錄與頂端驗收
-
-- 填妥並核對 tools/directory-names.json 的 18 語系當地名稱，繁簡中文均須含中文。記錄各語系顯示與搜尋驗收。發布後記錄自動登錄結果、正式連結、目錄版號與 README 來源連結。只登錄公開網站，清單本身不自列。
-- 記錄重要控制項相對安全區的額外間距、手機和平板直橫向瀏覽器與主畫面頂端清晰度。分開記錄模擬與實機結果。
-
-## 專案狀態
-
-- 依 design.md 記錄螢幕鍵盤遮擋與捲動的實機結果、模擬結果及待測項目。以電腦和實體鍵盤為主時，記錄另行確認的行動輸入範圍。
-
-- 擬真工具記錄參考來源、機型與使用場景，分開記錄實物行為、經確認的數位延伸、調整原因及待討論事項。
-
-- 初始狀態為本機計數器示範。接下來實作真正的產品、各語系、正式圖示、功能測試與公開說明。
-- 執行指令見 README.md。主畫面圖示由 tools/icons.mjs 首次產生，後續切勿覆蓋自訂圖示。offline.html 由建置工具產生，須與來源一起提交。
-- GitHub 擁有者、可見性、Pages 網址、英文 About、SEO、網站地圖、GoatCounter、Google 驗證均待該產品確認。不要沿用其他網站的帳號、憑證或驗證碼。
-- 記錄使用者決策、共用規則變更、已執行的自動測試、模擬、實機驗證與待辦。依已確認的裝置與功能範圍驗收 iOS、iPadOS、Android、桌面、主畫面啟動、單檔下載及斷網重開。
-- 分別記錄瀏覽器每次開啟自動查版、獨立安裝版問號手動更新、快取隔離、單檔不更新、離線、失敗回復和各語系說明的驗收結果。不可在使用中強制重載。
+1. 將 UI 語系由 `[ms, en]` 擴充為完整 18 語系並更新 `verify.mjs`。
+2. 順修評審團 2.1 第 2 輪所提 3 項 P2 打磨建議：
+   - 手機端 `.breakdown-grid` 欄寬門檻降為 `minmax(88px, 1fr)`，避免 3 格換行而讓金額步進器完整落於首屏。
+   - 切換為 `Line Items` 模式時隱藏已停用的 2×2 全域 `.rate-grid`。
+   - `.item-sub` 於 `< 440px` 第 2 列改用 `minmax(0, 1fr) auto` 保持刪除鈕方正，並為單筆刪除補上 Toast Undo。
+3. 執行 `PERSONA-QA` 黑盒假人驗貨後再摘除 `Beta` 標記。

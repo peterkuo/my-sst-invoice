@@ -9,6 +9,7 @@ import { isAllowedPreviewFile } from './preview.mjs';
 import { validateDirectoryNames } from './directory-names.mjs';
 
 const { messages, detectLanguage } = createRequire(import.meta.url)('../locales.js');
+const calc = createRequire(import.meta.url)('../calc.js');
 const read = file => readFileSync(file,'utf8').replaceAll('\r\n','\n');
 
 test('manual update instructions require a visible update control', () => {
@@ -19,17 +20,19 @@ test('manual update instructions require a visible update control', () => {
   assert.doesNotMatch(read('offline.html'), /data-text="(?:updates|browserUpdates|downloadHelp)"/);
 });
 
-test('18 languages, complete labels and primary language fallback', () => {
-  assert.equal(Object.keys(messages).length,18);
+test('(A) MY region-locked UI supports ms and en with primary-language fallback', () => {
+  assert.deepEqual(Object.keys(messages).sort(), ['en', 'ms']);
   for (const [lang, t] of Object.entries(messages)) {
-    assert.equal(detectLanguage([lang]),lang);
-    for (const field of Object.keys(messages.en)) assert.ok(t[field]?.trim(),lang+' '+field);
-    for (const [,field] of read('index.html').matchAll(/data-text="([^"]+)"/g)) assert.ok(t[field],field);
+    assert.equal(detectLanguage([lang]), lang);
+    for (const field of Object.keys(messages.en)) assert.ok(t[field]?.trim(), lang + ' ' + field);
+    for (const [, field] of read('index.html').matchAll(/data-text="([^"]+)"/g)) assert.ok(t[field], lang + ' missing ' + field);
   }
-  assert.equal(detectLanguage(['pl-PL','pt-BR']),'en');
-  assert.equal(detectLanguage(['zh-Hant-CN']),'zh-TW');
-  assert.equal(detectLanguage(['zh-Hans-HK']),'zh-CN');
-  assert.equal(detectLanguage([], 'fr-CA'),'fr');
+  assert.equal(detectLanguage(['ms-MY']), 'ms');
+  assert.equal(detectLanguage(['ms-SG']), 'ms');
+  assert.equal(detectLanguage(['en-MY']), 'en');
+  assert.equal(detectLanguage(['zh-TW', 'ms-MY']), 'en');
+  assert.equal(detectLanguage(['pl-PL', 'ms-MY']), 'en');
+  assert.equal(detectLanguage([], 'ms-MY'), 'ms');
 });
 
 test('one portable file with same version and full license', () => {
@@ -107,9 +110,9 @@ test('Help distinguishes browser and installed updates from fixed offline files'
     assert.ok(t.updates.includes(t.checkUpdate) && t.downloadHelp.includes('HTML'));
     assert.ok(t.updates && t.browserUpdates && t.updates !== t.browserUpdates && t.fixedVersion.includes('HTML'));
   }
-  assert.equal(messages['zh-TW'].checkUpdate,'檢查更新並安裝');
+  assert.equal(messages.ms.checkUpdate, 'Semak kemas kini dan pasang');
   assert.match(page, /<dialog\b(?:(?!<\/dialog>)[\s\S])*id="update"/);
-  assert.match(messages['zh-TW'].fixedVersion, /即使連網也不會自動更新/);
+  assert.match(messages.ms.fixedVersion, /tidak mengemas kini dirinya sendiri/);
 });
 
 test('a download keeps the blank HTML for the displayed release', async () => {
@@ -200,13 +203,10 @@ test('reserve extra space below the top inset', () => {
   assert.match(css, /--top-gap:\s*[1-9]\d*px/);
 });
 
-test('localized public directory names', t => {
+test('localized public directory names (all 18 languages)', () => {
   const names = JSON.parse(read('tools/directory-names.json'));
-  assert.deepEqual(Object.keys(names).sort(), Object.keys(messages).sort());
-  if (Object.values(names).every(name => name === '')) {
-    return t.skip('Starter only. Fill all 18 names in tools/directory-names.json before publishing.');
-  }
-  validateDirectoryNames(names);
+  assert.equal(Object.keys(names).length, 18);
+  validateDirectoryNames(names, 'my-sst-invoice');
 });
 
 test('browser launches advance independently from installed windows, including offline retries',async()=>{
@@ -369,4 +369,92 @@ test('interactive controls with ids in index.html are wired in scripts', () => {
     const wired = new RegExp(`(['"\`#])${escaped}\\b`).test(scripts);
     assert.ok(wired, `Orphan <${tag} id="${id}"> in index.html is never referenced by any script`);
   }
+});
+
+test('R127/R130: data-region="MY", #language inside dialog, LAW_META & reviewDue banner', () => {
+  const html = read('index.html');
+  assert.match(html, /<html[^>]*\bdata-region="MY"/);
+  assert.doesNotMatch(html.match(/<header\b[\s\S]*?<\/header>/i)[0], /id="language"/);
+  assert.match(html, /<dialog\b[^>]*aria-labelledby="guide"[\s\S]*?id="language"[\s\S]*?<\/dialog>/);
+  assert.match(html, /id="lawReviewBanner"/);
+  assert.match(html, /id="resultDisclaimer"/);
+  assert.match(html, /id="helpDisclaimer"/);
+
+  assert.equal(calc.LAW_META.region, 'MY');
+  assert.equal(calc.LAW_META.taxYear, '2025-2026');
+  assert.match(calc.LAW_META.effectiveFrom, /^\d{4}-\d{2}-\d{2}$/);
+  assert.match(calc.LAW_META.reviewDue, /^\d{4}-\d{2}-\d{2}$/);
+  assert.ok(calc.LAW_META.authority.includes('RMCD'));
+  assert.match(calc.LAW_META.officialUrl, /^https:\/\//);
+
+  assert.equal(calc.isLawReviewDue(new Date('2026-12-27T00:00:00Z')), false);
+  assert.equal(calc.isLawReviewDue(new Date('2027-01-01T00:00:00Z')), true);
+});
+
+test('SST integer-sen calculation conserves total with zero rounding drift', () => {
+  const rates = ['svc8', 'svc6', 'sls10', 'sls5', 'exempt0'];
+  const edgeSens = [0, 1, 7, 33, 99, 100, 10000, 12345, 999999, 100000000];
+  for (const rateId of rates) {
+    for (const sen of edgeSens) {
+      for (const dir of ['excl', 'incl']) {
+        for (const sc of [false, true]) {
+          const bd = calc.calculateBreakdownSen(sen, rateId, dir, { serviceCharge: sc });
+          assert.equal(bd.baseSen + bd.serviceChargeSen + bd.sstSen, bd.totalSen);
+          assert.equal(bd.baseSen + bd.serviceChargeSen, bd.taxableSen);
+          assert.ok(bd.baseSen >= 0 && bd.sstSen >= 0 && bd.totalSen >= 0);
+        }
+      }
+    }
+  }
+  // Exact verification: RM 100.00 @ 8% excl -> RM 8.00 SST, RM 108.00 total
+  const ex = calc.calculateBreakdownSen(10000, 'svc8', 'excl');
+  assert.equal(ex.sstSen, 800);
+  assert.equal(ex.totalSen, 10800);
+  // Reverse RM 108.00 @ 8% incl -> RM 100.00 base + RM 8.00 SST
+  const inc = calc.calculateBreakdownSen(10800, 'svc8', 'incl');
+  assert.equal(inc.baseSen, 10000);
+  assert.equal(inc.sstSen, 800);
+  // F&B 10% Service Charge + 6% Service Tax on RM 100.00 -> SC RM 10.00, SST 6% of 110 = RM 6.60, total RM 116.60
+  const fb = calc.calculateBreakdownSen(10000, 'svc6', 'excl', { serviceCharge: true });
+  assert.equal(fb.serviceChargeSen, 1000);
+  assert.equal(fb.sstSen, 660);
+  assert.equal(fb.totalSen, 11660);
+  const fbRev = calc.calculateBreakdownSen(11660, 'svc6', 'incl', { serviceCharge: true });
+  assert.equal(fbRev.baseSen, 10000);
+  assert.equal(fbRev.serviceChargeSen, 1000);
+  assert.equal(fbRev.sstSen, 660);
+
+  // Mixed-rate multi-item invoice
+  const inv = calc.calculateInvoice({
+    mode: 'items',
+    direction: 'excl',
+    items: [
+      { id: 1, desc: 'Consulting', qty: 1, unitSen: 250000, rateId: 'svc8' },
+      { id: 2, desc: 'Lunch', qty: 2, unitSen: 5000, rateId: 'svc6' }
+    ]
+  });
+  assert.equal(inv.isMixedRates, true);
+  assert.equal(inv.baseSen, 260000);
+  assert.equal(inv.sstSen, 20600);
+  assert.equal(inv.totalSen, 280600);
+});
+
+test('UTC date arithmetic, SST format check, and CSV formula injection protection', () => {
+  assert.equal(calc.addDaysUtc('2026-03-07', 14), '2026-03-21');
+  assert.equal(calc.addDaysUtc('2026-10-31', 30), '2026-11-30');
+  assert.equal(calc.addDaysUtc('2024-02-28', 2), '2024-03-01');
+  assert.equal(calc.validateSstNo('W10-2408-32000123').state, 'valid');
+  assert.equal(calc.validateSstNo('').state, 'empty');
+
+  const inv = calc.calculateInvoice({
+    mode: 'items',
+    direction: 'excl',
+    items: [{ id: 1, desc: '=CMD()', qty: 1, unitSen: 10000, rateId: 'svc8' }]
+  });
+  const csv = calc.buildInvoiceCsv(inv, { invoiceNo: '+INV-1', supplierName: '@Evil', customerName: '-Client' });
+  assert.ok(csv.startsWith('\uFEFF'));
+  assert.ok(csv.includes('"\'=CMD()"'));
+  assert.ok(csv.includes('"\'+INV-1"'));
+  assert.ok(csv.includes('"\'@Evil"'));
+  assert.ok(csv.includes('"\'-Client"'));
 });

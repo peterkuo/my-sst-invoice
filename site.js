@@ -1,8 +1,10 @@
 'use strict';
 
-// Adapt this guard when replacing the counter. Preserve any work in progress.
+// Preserve any work in progress before applying an installed update.
 function canApplyUpdate() {
-  return count === 0;
+  if (typeof isDirty !== 'undefined') return !isDirty;
+  if (typeof count !== 'undefined') return count === 0;
+  return true;
 }
 
 const fromWebApps = (typeof window !== 'undefined' && window.__fromWebApps === true) ||
@@ -21,7 +23,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const button = document.getElementById('update');
   const status = document.getElementById('updateStatus');
   const workers = navigator.serviceWorker;
-  workers.register('./sw.js', {updateViaCache:'none'})
+  workers.register('./sw.js', { updateViaCache: 'none' })
     .catch(error => console.warn('Offline cache unavailable', error));
 
   function report(key) {
@@ -46,7 +48,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       } else {
         reg.active.postMessage(msg);
       }
-    }).catch(()=>{});
+    }).catch(() => {});
   }
   const hint = document.querySelector('[data-text="browserUpdates"]');
   if (installedMode && hint) {
@@ -72,7 +74,6 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       if (version <= Number(RELEASE.slice(1))) report('latest');
       else {
         report('updated');
-        // Only reload while the person who requested the update is still here.
         if (document.visibilityState === 'visible' && document.querySelector('dialog').open &&
             canApplyUpdate()) location.reload();
       }
@@ -102,7 +103,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     fetch(endpoint, {
       mode: 'no-cors', credentials: 'omit', referrerPolicy: 'origin',
       cache: 'no-store'
-    }).catch(() => {}); // A blocked counter must not affect the tool.
+    }).catch(() => {});
   }
   document.addEventListener('visibilitychange', countVisit);
   countVisit();
@@ -134,8 +135,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     }
     translate();
     status.after(note);
-    new MutationObserver(translate).observe(document.documentElement, {attributes:true, attributeFilter:['lang']});
+    new MutationObserver(translate).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', notice, {once:true});
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', notice, { once: true });
   else notice();
 })();

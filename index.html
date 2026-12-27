@@ -1,15 +1,15 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-region="MY">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="author" content="TaiOne">
   <meta name="theme-color" content="#f5f3ec">
-  <meta name="description" content="my-sst-invoice — a simple offline counter for phones, tablets and desktops.">
+  <meta name="description" content="Malaysia SST (8% standard / 6% F&amp;B &amp; telecom Service Tax, 10% / 5% Sales Tax) inclusive &amp; exclusive invoice breakdown calculator. 100% offline.">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="my-sst-invoice">
-  <meta property="og:description" content="my-sst-invoice — a simple offline counter for phones, tablets and desktops.">
-  <title>my-sst-invoice</title>
+  <meta property="og:title" content="MY SST 8%/6% Invoice">
+  <meta property="og:description" content="Malaysia SST 8%/6% Service Tax and 10%/5% Sales Tax invoice breakdown &amp; A4 print sheet. Offline, integer-sen precision.">
+  <title>MY SST 8%/6% Invoice</title>
   <!-- web:head -->
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/app-192.png">
@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="./style.css">
   <script defer src="./version.js"></script>
   <script defer src="./locales.js"></script>
+  <script defer src="./calc.js"></script>
   <script defer src="./app.js"></script>
   <script defer src="./site.js"></script>
   <script defer src="./download.js"></script>
@@ -25,28 +26,319 @@
 </head>
 <body>
   <main>
-    <header>
-      <strong dir="ltr">my-sst-invoice</strong>
-      <small id="version" dir="ltr"></small>
-      <button id="help" aria-label="Help" aria-haspopup="dialog">?</button>
+    <header class="topbar">
+      <div class="brand">
+        <div class="title-row">
+          <svg class="brand-ico" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 3h9l4 4v14H6z"/>
+            <path d="M15 3v4h4"/>
+            <path d="M9 12h6M9 16h4"/>
+          </svg>
+          <strong id="appTitle" data-text="appTitle">MY SST 8%/6% Invoice</strong>
+          <span class="region-badge" data-text="regionBadge" dir="ltr">MY</span>
+        </div>
+        <span class="meta-line" dir="ltr">
+          <small id="version"></small>
+          <small class="beta-tag">· Beta</small>
+          <small class="byline">by TaiOne</small>
+        </span>
+      </div>
+      <button id="help" type="button" aria-label="Help" aria-haspopup="dialog">?</button>
     </header>
-    <output id="value" dir="ltr">0</output>
-    <section dir="ltr">
-      <button id="subtract" aria-label="−1">−</button>
-      <button id="add" aria-label="+1">+</button>
-    </section>
-    <button id="reset" data-text="clear">Clear</button>
+
+    <div id="lawReviewBanner" class="law-banner" role="status" hidden>
+      <svg class="warn-ico" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 4L3 20h18z"/>
+        <path d="M12 10v4M12 17h.01"/>
+      </svg>
+      <span data-text="lawReviewWarn"></span>
+    </div>
+
+    <nav class="tabs" role="tablist" aria-label="Views">
+      <button id="tabCalc" type="button" role="tab" aria-selected="true" aria-controls="panelCalc" data-text="tabCalc">Calculator</button>
+      <button id="tabDetails" type="button" role="tab" aria-selected="false" aria-controls="panelDetails" data-text="tabDetails">Invoice Info</button>
+      <button id="tabPreview" type="button" role="tab" aria-selected="false" aria-controls="panelPreview" data-text="tabPreview">A4 Sheet</button>
+    </nav>
+
+    <div class="workspace">
+      <div class="left-col">
+        <section id="panelCalc" class="panel is-active" aria-labelledby="tabCalc">
+          <div class="card controls-card">
+            <div class="card-head-compact">
+              <div class="mode-switch" role="group" aria-labelledby="modeLabel">
+                <span id="modeLabel" class="sr-only" data-text="modeLabel">Input mode</span>
+                <button id="modeQuickBtn" type="button" class="seg-tab" aria-pressed="true" data-text="modeQuick">Quick Amount</button>
+                <button id="modeItemsBtn" type="button" class="seg-tab" aria-pressed="false" data-text="modeItems">Line Items</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <span class="label" data-text="dirLabel">Calculation direction</span>
+              <div class="dir-row" role="group">
+                <button id="dirExclBtn" type="button" class="dir-btn" aria-pressed="true" data-text="dirExcl">Excl. → Incl. (+SST)</button>
+                <button id="dirInclBtn" type="button" class="dir-btn" aria-pressed="false" data-text="dirIncl">Incl. → Excl. (Extract)</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <span class="label" data-text="rateLabel">Malaysia SST rate</span>
+              <div class="rate-grid" role="group">
+                <button type="button" class="rate-btn" data-rate="svc8" aria-pressed="true">
+                  <span class="rate-top"><strong class="tabular">8%</strong> <span data-text="rateSvc8">Service Tax</span></span>
+                  <small data-text="rateSvc8Sub">Standard (Mar 2024+)</small>
+                </button>
+                <button type="button" class="rate-btn" data-rate="svc6" aria-pressed="false">
+                  <span class="rate-top"><strong class="tabular">6%</strong> <span data-text="rateSvc6">Service Tax</span></span>
+                  <small data-text="rateSvc6Sub">F&amp;B · Telecom · Parking</small>
+                </button>
+                <button type="button" class="rate-btn" data-rate="sls10" aria-pressed="false">
+                  <span class="rate-top"><strong class="tabular">10%</strong> <span data-text="rateSls10">Sales Tax</span></span>
+                  <small data-text="rateSls10Sub">Standard goods</small>
+                </button>
+                <button type="button" class="rate-btn" data-rate="sls5" aria-pressed="false">
+                  <span class="rate-top"><strong class="tabular">5%</strong> <span data-text="rateSls5">Sales Tax</span></span>
+                  <small data-text="rateSls5Sub">Essential / reduced</small>
+                </button>
+              </div>
+            </div>
+
+            <div id="quickAmountWrap" class="field">
+              <label for="quickAmount" class="label" data-text="amountLabel">Amount (MYR / RM)</label>
+              <div class="stepper">
+                <button id="amountDown" type="button" aria-label="-50">−50</button>
+                <input id="quickAmount" type="number" inputmode="decimal" size="1" min="0" max="1000000000" step="0.01" value="1000.00" dir="ltr">
+                <button id="amountUp" type="button" aria-label="+50">+50</button>
+              </div>
+              <div class="preset-row" role="group" aria-label="Quick amounts">
+                <button type="button" class="preset-btn tabular" data-preset="100">RM 100</button>
+                <button type="button" class="preset-btn tabular" data-preset="500">RM 500</button>
+                <button type="button" class="preset-btn tabular" data-preset="1000">RM 1,000</button>
+                <button type="button" class="preset-btn tabular" data-preset="5000">RM 5,000</button>
+              </div>
+            </div>
+
+            <div id="itemsWrap" class="field" hidden>
+              <div class="items-head">
+                <span class="label" data-text="itemsLabel">Invoice line items</span>
+              </div>
+              <div id="itemsList" class="items-list"></div>
+              <button id="addItemBtn" type="button" class="btn-secondary" data-text="addItem">+ Add line item</button>
+            </div>
+
+            <details id="optionsDetails" class="sub-details">
+              <summary data-text="optionsSummary">Exemptions &amp; F&amp;B Service Charge (Optional)</summary>
+              <div class="options-body">
+                <label class="check-row">
+                  <input id="optServiceCharge" type="checkbox">
+                  <span data-text="optServiceCharge">Include 10% F&amp;B Service Charge (SST applies on Base + 10% SC)</span>
+                </label>
+                <label class="check-row">
+                  <input id="optExempt" type="checkbox">
+                  <span data-text="optExempt">Apply SST Exemption (0% / Exported Services)</span>
+                </label>
+              </div>
+            </details>
+
+            <div class="action-row">
+              <button id="copyQuickBtn" type="button" class="btn-secondary mobile-only-btn">
+                <svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <span data-text="copySummary">Copy Breakdown</span>
+              </button>
+              <button id="loadSampleBtn" type="button" class="btn-secondary" data-text="loadSample">Load Sample</button>
+              <button id="resetBtn" type="button" class="btn-ghost-danger" data-text="resetBtn">Reset</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="panelDetails" class="panel" aria-labelledby="tabDetails">
+          <details id="invoiceDetailsBox" class="card details-card">
+            <summary class="details-summary" data-text="detailsSummary">Supplier, Customer &amp; Dates (for A4 Invoice)</summary>
+            <div class="details-grid">
+              <label class="field span-2">
+                <span data-text="supplierName">Supplier / Business Name</span>
+                <input id="supplierName" type="text" size="1" autocomplete="organization" placeholder="Your Business Sdn Bhd">
+              </label>
+              <label class="field span-2">
+                <span data-text="supplierSstNo">SST Registration No. (Optional)</span>
+                <input id="supplierSstNo" type="text" size="1" autocomplete="off" dir="ltr" placeholder="W10-2408-32000123">
+                <small id="sstNoStatus" class="sst-status" data-text="sstFormatEmpty">Optional RMCD format: e.g. W10-2408-32000123</small>
+              </label>
+              <label class="field span-2">
+                <span data-text="supplierAddr">Supplier Address</span>
+                <input id="supplierAddr" type="text" size="1" autocomplete="street-address" placeholder="Level 12, Menara KL, 50450 Kuala Lumpur">
+              </label>
+              <label class="field">
+                <span data-text="customerName">Customer / Bill To</span>
+                <input id="customerName" type="text" size="1" autocomplete="off" placeholder="Client Sdn Bhd">
+              </label>
+              <label class="field">
+                <span data-text="invoiceNo">Invoice No.</span>
+                <input id="invoiceNo" type="text" size="1" autocomplete="off" dir="ltr" value="INV-2026-001">
+              </label>
+              <label class="field span-2">
+                <span data-text="customerAddr">Customer Address</span>
+                <input id="customerAddr" type="text" size="1" autocomplete="off" placeholder="Petaling Jaya, Selangor">
+              </label>
+              <label class="field">
+                <span data-text="issueDate">Issue Date</span>
+                <input id="issueDate" type="date" size="1" dir="ltr">
+              </label>
+              <label class="field">
+                <span data-text="dueTerms">Payment Terms</span>
+                <select id="dueTerms">
+                  <option value="0" data-text="term0">Due on receipt (0 days)</option>
+                  <option value="7" data-text="term7">Net 7 days</option>
+                  <option value="14" selected data-text="term14">Net 14 days</option>
+                  <option value="30" data-text="term30">Net 30 days</option>
+                </select>
+              </label>
+              <div class="field span-2 due-preview">
+                <span data-text="dueDateLabel">Due Date</span>:
+                <strong id="dueDateDisplay" class="tabular" dir="ltr"></strong>
+              </div>
+              <label class="field span-2">
+                <span data-text="invoiceNotes">Remarks / Bank Info</span>
+                <input id="invoiceNotes" type="text" size="1" autocomplete="off" placeholder="Maybank 5140-xxxx-xxxx · Payment within 14 days">
+              </label>
+            </div>
+          </details>
+        </section>
+      </div>
+
+      <div class="right-col">
+        <section id="heroCard" class="card hero-card" aria-live="polite">
+          <div class="hero-head">
+            <span id="heroTitle" class="label" data-text="heroTitleIncl">Total Payable (Incl. SST)</span>
+            <div class="hero-pills">
+              <span id="ratePill" class="status-pill">8% Service Tax</span>
+              <span id="dirPill" class="dir-pill">Excl. → Incl.</span>
+            </div>
+          </div>
+          <div class="hero-metric">
+            <output id="heroOutput" class="tabular" dir="ltr">RM 1,080.00</output>
+          </div>
+          <div class="breakdown-grid">
+            <div class="bd-cell">
+              <span data-text="bdBase">Pre-Tax Base</span>
+              <strong id="bdBaseVal" class="tabular" dir="ltr">RM 1,000.00</strong>
+            </div>
+            <div id="bdScCell" class="bd-cell" hidden>
+              <span data-text="bdServiceCharge">10% Service Chg</span>
+              <strong id="bdScVal" class="tabular" dir="ltr">RM 0.00</strong>
+            </div>
+            <div class="bd-cell">
+              <span id="bdSstLabel">SST (8%)</span>
+              <strong id="bdSstVal" class="tabular" dir="ltr">RM 80.00</strong>
+            </div>
+            <div class="bd-cell">
+              <span data-text="bdTotal">Total (MYR)</span>
+              <strong id="bdTotalVal" class="tabular accent-text" dir="ltr">RM 1,080.00</strong>
+            </div>
+          </div>
+          <p id="resultDisclaimer" class="disclaimer" data-text="disclaimerShort"></p>
+        </section>
+
+        <section id="panelPreview" class="panel preview-panel" aria-labelledby="tabPreview">
+          <div class="preview-actions">
+            <button id="printBtn" type="button" class="btn-primary">
+              <svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6"/><rect x="4" y="9" width="16" height="8" rx="2"/><path d="M7 14h10v7H7z"/></svg>
+              <span data-text="printPdf">Print / A4 PDF</span>
+            </button>
+            <button id="copyBtn" type="button" class="btn-secondary">
+              <svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <span data-text="copySummary">Copy Breakdown</span>
+            </button>
+            <button id="csvBtn" type="button" class="btn-secondary">
+              <svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 19h16"/></svg>
+              <span data-text="exportCsv">Export CSV</span>
+            </button>
+          </div>
+
+          <article id="invoiceSheet" class="invoice-sheet" aria-label="Tax invoice preview">
+            <div class="inv-top">
+              <div class="inv-sender">
+                <div id="docSupplierName" class="inv-sender-name">Your Business Sdn Bhd</div>
+                <div id="docSupplierSst" class="inv-sst-no" hidden></div>
+                <div id="docSupplierAddr" class="inv-sender-addr"></div>
+              </div>
+              <div class="inv-title-block">
+                <div class="inv-heading" data-text="docTitle">TAX INVOICE</div>
+                <dl class="inv-meta-dl tabular">
+                  <div><dt data-text="docInvNo">Invoice No.</dt><dd id="docInvNo" dir="ltr">INV-2026-001</dd></div>
+                  <div><dt data-text="docDate">Date</dt><dd id="docIssueDate" dir="ltr"></dd></div>
+                  <div><dt data-text="docDueDate">Due Date</dt><dd id="docDueDate" dir="ltr"></dd></div>
+                </dl>
+              </div>
+            </div>
+
+            <div class="inv-billto">
+              <span class="inv-billto-label" data-text="docBillTo">Bill To</span>
+              <strong id="docCustomerName">Client / Customer</strong>
+              <span id="docCustomerAddr" class="inv-customer-addr"></span>
+            </div>
+
+            <table class="inv-table">
+              <thead>
+                <tr>
+                  <th data-text="docColDesc">Description</th>
+                  <th class="num" data-text="docColQty">Qty</th>
+                  <th class="num" data-text="docColUnit">Unit (RM)</th>
+                  <th class="num" data-text="docColTax">SST</th>
+                  <th class="num" data-text="docColAmt">Amount (RM)</th>
+                </tr>
+              </thead>
+              <tbody id="docItemsBody"></tbody>
+            </table>
+
+            <div class="inv-totals tabular">
+              <div class="inv-tot-row">
+                <span data-text="docSubtotal">Subtotal (Excl. SST)</span>
+                <span id="docSubtotalVal" dir="ltr">RM 1,000.00</span>
+              </div>
+              <div id="docScRow" class="inv-tot-row" hidden>
+                <span data-text="docServiceCharge">Service Charge (10%)</span>
+                <span id="docScVal" dir="ltr">RM 0.00</span>
+              </div>
+              <div id="docTaxBreakdown" class="inv-tax-breakdown"></div>
+              <div class="inv-grand-row">
+                <strong data-text="docGrandTotal">Total Payable (MYR)</strong>
+                <strong id="docGrandTotalVal" dir="ltr">RM 1,080.00</strong>
+              </div>
+            </div>
+
+            <div id="docNotesWrap" class="inv-notes" hidden>
+              <strong data-text="docNotes">Remarks</strong>: <span id="docNotesVal"></span>
+            </div>
+            <p class="inv-footer-note" data-text="docFooterNote"></p>
+          </article>
+        </section>
+      </div>
+    </div>
   </main>
+
   <dialog aria-labelledby="guide">
-    <form method="dialog">
-      <h2 id="guide" data-text="help">Help</h2>
+    <form method="dialog" class="dialog-head">
+      <h2 id="guide" data-text="help">Help &amp; SST Rules</h2>
       <button id="close" aria-label="Close">×</button>
     </form>
-    <div class="lang-row">
-      <label for="language" data-text="language">Language</label>
-      <select id="language" aria-label="Language"></select>
+
+    <div class="dialog-controls">
+      <div class="lang-row">
+        <label for="language" data-text="language">Language</label>
+        <select id="language" aria-label="Language"></select>
+      </div>
+      <button id="share" type="button" data-text="share">Share tool</button>
     </div>
-    <button id="share" type="button" data-text="share">Share</button>
+
+    <section class="help-section">
+      <p class="region-subtitle" data-text="regionSubtitle">Malaysia SST (Service Tax 8%/6% · Sales Tax 10%/5%)</p>
+      <h3 data-text="rulesHeading">Malaysia SST 2025–2026 Reference (RMCD)</h3>
+      <p data-text="rulesBody1"></p>
+      <p data-text="rulesBody2"></p>
+      <p class="official-ref" data-text="rulesOfficial"></p>
+      <p id="helpDisclaimer" class="disclaimer" data-text="disclaimerFull"></p>
+    </section>
+
     <!-- web:install -->
     <button id="update" type="button" data-text="checkUpdate" hidden>Check for updates and install</button>
     <p data-text="browserUpdates"></p>
@@ -68,6 +360,7 @@
     <h3>Android</h3>
     <p data-text="installAndroid"></p>
     <!-- /web:install -->
+
     <footer>
       <p data-text="author"></p>
       <div class="footer-links">
@@ -77,6 +370,10 @@
       </div>
     </footer>
   </dialog>
-  <div id="toast" popover="manual" role="status" aria-live="polite"></div>
+
+  <div id="toast" popover="manual" role="status" aria-live="polite">
+    <span id="toastText"></span>
+    <button id="toastUndo" type="button" class="toast-undo" hidden data-text="undo">Undo</button>
+  </div>
 </body>
 </html>
