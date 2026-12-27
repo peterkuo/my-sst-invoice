@@ -50,3 +50,11 @@
    - 切換為 `Line Items` 模式時隱藏已停用的 2×2 全域 `.rate-grid`。
    - `.item-sub` 於 `< 440px` 第 2 列改用 `minmax(0, 1fr) auto` 保持刪除鈕方正，並為單筆刪除補上 Toast Undo。
 3. 執行 `PERSONA-QA` 黑盒假人驗貨後再摘除 `Beta` 標記。
+
+## GitHub 發布紀錄（GH 發布員）
+- **發布時間**：2026-12-27T13:07:08.491Z
+- **GitHub 儲存庫**：https://github.com/peterkuo/my-sst-invoice（Public，分支 `main`）
+- **Pages 來源**：`main` 根目錄（`/`）
+- **正式網址**：https://peterkuo.github.io/my-sst-invoice/
+- **發布版號**：v001
+- **公關佇列**：已透過 `publish-app.mjs my-sst-invoice --sync --queue` 投遞至 `webApps` 待合批收錄。
