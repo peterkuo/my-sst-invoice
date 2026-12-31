@@ -1,0 +1,49 @@
+{
+  "version": "1.0.0",
+  "sourceVersion": "calculator-kit-1.1.0",
+  "shared": [
+    "calc-kit.js",
+    "tools/calculator-kit/calc-kit.css",
+    "tools/calculator-kit/runtime/json-schema-check.mjs",
+    "tools/calculator-kit/runtime/numeric.mjs",
+    "tools/calculator-kit/runtime/calendar.mjs",
+    "tools/calculator-kit/runtime/guardrails.mjs",
+    "tools/calculator-kit/runtime/primitives.mjs",
+    "tools/calculator-kit/runtime/validate.mjs",
+    "tools/calculator-kit/runtime/engine.mjs",
+    "tools/calculator-kit/runtime/runtime-ui.mjs"
+  ],
+  "artifacts": [
+    "calc-descriptor.js",
+    "tools/calculator-kit/descriptor.json",
+    "tools/calculator-kit/calculator-kit.lock.json",
+    "tools/oracles/index.json"
+  ],
+  "checks": {
+    "amountInput": {
+      "kind": "amount",
+      "basis": "MY-SST-AMOUNT-001: Non-negative MYR up to 1,000,000,000.00 (2 decimal sen digits), strict rejection of negative/malformed strings (MY-SST-INVOICE-P1-001)",
+      "regional": true
+    },
+    "amountField": {
+      "kind": "field",
+      "basis": "MY-SST-INVOICE-P1-001: Reject empty, negative, unicode minus, malformed, excess decimal, or overflow amounts; recover cleanly",
+      "regional": true
+    },
+    "halfUpRoundingBoundary": {
+      "kind": "boundary",
+      "basis": "MY-SST-ROUND-HALF-UP-005: Exact HALF_UP boundary at RM 0.05 x 10% Sales Tax = 0.5 sen -> 1 sen",
+      "regional": true
+    },
+    "positiveInvoiceBoundary": {
+      "kind": "boundary",
+      "basis": "MY-SST-INVOICE-P1-001: Zero-value invoice flag flips at RM 0.01",
+      "regional": true
+    },
+    "serviceChargeStackBoundary": {
+      "kind": "boundary",
+      "basis": "MY-SST-FB-SC-001: 10% F&B service charge stacks only on Service Tax, never Sales Tax or Exempt",
+      "regional": true
+    }
+  }
+}

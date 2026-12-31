@@ -1,0 +1,507 @@
+{
+  "schemaVersion": "1.0.0",
+  "appId": "my-sst-invoice",
+  "cases": [
+    {
+      "id": "MY-SST-SPOT-1-SVC8-EXCL-1000",
+      "kind": "normal",
+      "origin": "official-example",
+      "ruleVersion": "my-sst-2024-2026",
+      "evaluationDate": "2026-06-01",
+      "sourceRefs": [
+        "LAW-SPEC S1 (RMCD MySST Service Tax 8%)"
+      ],
+      "input": {
+        "amount": "1000.00",
+        "rateId": "svc8",
+        "direction": "excl",
+        "serviceCharge": false,
+        "exempt": false
+      },
+      "expected": {
+        "effectiveRateId": "svc8",
+        "ratePct": "8",
+        "baseSen": "100000",
+        "serviceChargeSen": "0",
+        "taxableSen": "100000",
+        "sstSen": "8000",
+        "totalSen": "108000",
+        "isPositiveInvoice": true
+      },
+      "derivation": [
+        "base = RM 1,000.00 = 100,000 sen",
+        "sst = round_half_up(100,000 * 800 / 10,000) = 8,000 sen (RM 80.00)",
+        "total = 100,000 + 8,000 = 108,000 sen (RM 1,080.00)"
+      ]
+    },
+    {
+      "id": "MY-SST-SPOT-2-SVC6-EXCL-500",
+      "kind": "normal",
+      "origin": "official-example",
+      "ruleVersion": "my-sst-2024-2026",
+      "evaluationDate": "2026-06-01",
+      "sourceRefs": [
+        "LAW-SPEC S1 (RMCD MySST Retained 6% Service Tax)"
+      ],
+      "input": {
+        "amount": "500.00",
+        "rateId": "svc6",
+        "direction": "excl",
+        "serviceCharge": false,
+        "exempt": false
+      },
+      "expected": {
+        "effectiveRateId": "svc6",
+        "ratePct": "6",
+        "baseSen": "50000",
+        "serviceChargeSen": "0",
+        "taxableSen": "50000",
+        "sstSen": "3000",
+        "totalSen": "53000",
+        "isPositiveInvoice": true
+      },
+      "derivation": [
+        "base = RM 500.00 = 50,000 sen",
+        "sst = round_half_up(50,000 * 600 / 10,000) = 3,000 sen (RM 30.00)",
+        "total = 50,000 + 3,000 = 53,000 sen (RM 530.00)"
+      ]
+    },
+    {
+      "id": "MY-SST-SPOT-3-SVC8-INCL-1080",
+      "kind": "normal",
+      "origin": "official-example",
+      "ruleVersion": "my-sst-2024-2026",
+      "evaluationDate": "2026-06-01",
+      "sourceRefs": [
+        "LAW-SPEC S2 (MOF Service Tax 8% Inclusive Extraction)"
+      ],
+      "input": {
+        "amount": "1080.00",
+        "rateId": "svc8",
+        "direction": "incl",
+        "serviceCharge": false,
+        "exempt": false
+      },
+      "expected": {
+        "effectiveRateId": "svc8",
+        "ratePct": "8",
+        "baseSen": "100000",
+        "serviceChargeSen": "0",
+        "taxableSen": "100000",
+        "sstSen": "8000",
+        "totalSen": "108000",
+        "isPositiveInvoice": true
+      },
+      "derivation": [
+        "total = RM 1,080.00 = 108,000 sen",
+        "base = round_half_up(108,000 * 10,000 / 10,800) = 100,000 sen (RM 1,000.00)",
+        "sst = 108,000 - 100,000 = 8,000 sen (RM 80.00)"
+      ]
+    },
+    {
+      "id": "MY-SST-SPOT-4-SLS10-EXCL-2000",
+      "kind": "normal",
+      "origin": "official-example",
+      "ruleVersion": "my-sst-2024-2026",
+      "evaluationDate": "2026-06-01",
+      "sourceRefs": [
+        "LAW-SPEC S1 (Sales Tax Act 2018 10% Standard)"
+      ],
+      "input": {
+        "amount": "2000.00",
+        "rateId": "sls10",
+        "direction": "excl",
+        "serviceCharge": true,
+        "exempt": false
+      },
+      "expected": {
+        "effectiveRateId": "sls10",
+        "ratePct": "10",
+        "applyServiceCharge": false,
+        "baseSen": "200000",
+        "serviceChargeSen": "0",
+        "taxableSen": "200000",
+        "sstSen": "20000",
+        "totalSen": "220000",
+        "isPositiveInvoice": true
+      },
+      "derivation": [
+        "Sales Tax category ignores optional F&B serviceCharge",
+        "base = RM 2,000.00 = 200,000 sen",
+        "sst = round_half_up(200,000 * 1,000 / 10,000) = 20,000 sen (RM 200.00)",
+        "total = 220,000 sen (RM 2,200.00)"
+      ]
+    },
+    {
+      "id": "MY-SST-SPOT-5-EXEMPT0-EXCL-1500",
+      "kind": "normal",
+      "origin": "official-example",
+      "ruleVersion": "my-sst-2024-2026",
+      "evaluationDate": "2026-06-01",
+      "sourceRefs": [
+        "LAW-SPEC S1 (0% Exempt Supply)"
+      ],
+      "input": {
+        "amount": "1500.00",
+        "rateId": "svc8",
+        "direction": "excl",
+        "serviceCharge": true,
+        "exempt": true
+      },
+      "expected": {
+        "effectiveRateId": "exempt0",
+        "ratePct": "0",
+        "applyServiceCharge": false,
+        "baseSen": "150000",
+        "serviceChargeSen": "0",
+        "taxableSen": "150000",
+        "sstSen": "0",
+        "totalSen": "150000",
+        "isPositiveInvoice": true
+      },
+      "derivation": [
+        "exempt=true overrides rateId to exempt0 (0%) and disables service charge",
+        "base = RM 1,500.00 = 150,000 sen; sst = 0; total = 150,000 sen"
+      ]
+    },
+    {
+      "id": "MY-SST-FB-SC10-SVC6-EXCL-100",
+      "kind": "normal",
+      "origin": "independent-hand-calculation",
+      "ruleVersion": "my-sst-2024-2026",
+      "evaluationDate": "2026-06-01",
+      "sourceRefs": [
+        "RMCD F&B Service Tax Guide (6% on Base + 10% Service Charge)"
+      ],
+      "input": {
+        "amount": "100.00",
+        "rateId": "svc6",
+        "direction": "excl",
+        "serviceCharge": true,
+        "exempt": false
+      },
+      "expected": {
+        "applyServiceCharge": true,
+        "baseSen": "10000",
+        "serviceChargeSen": "1000",
+        "taxableSen": "11000",
+        "sstSen": "660",
+        "totalSen": "11660",
+        "isPositiveInvoice": true
+      },
+      "derivation": [
+        "base = 10,000 sen (RM 100.00)",
+        "serviceCharge = 10% * 10,000 = 1,000 sen (RM 10.00)",
+        "taxable = 10,000 + 1,000 = 11,000 sen (RM 110.00)",
+        "sst = 6% * 11,000 = 660 sen (RM 6.60)",
+        "total = 11,000 + 660 = 11,660 sen (RM 116.60)"
+      ]
+    },
+    {
+      "id": "MY-SST-FB-SC10-SVC6-INCL-11660",
+      "kind": "boundary",
+      "origin": "independent-hand-calculation",
+      "ruleVersion": "my-sst-2024-2026",
+      "evaluationDate": "2026-06-01",
+      "sourceRefs": [
+        "RMCD F&B Service Tax Guide (reverse extraction with 10% SC)"
+      ],
+      "input": {
+        "amount": "116.60",
+        "rateId": "svc6",
+        "direction": "incl",
+        "serviceCharge": true,
+        "exempt": false
+      },
+      "expected": {
+        "applyServiceCharge": true,
+        "baseSen": "10000",
+        "serviceChargeSen": "1000",
+        "taxableSen": "11000",
+        "sstSen": "660",
+        "totalSen": "11660",
+        "isPositiveInvoice": true
+      },
+      "derivation": [
+        "total = 11,660 sen (RM 116.60)",
+        "taxable = round_half_up(11,660 * 10,000 / 10,600) = 11,000 sen",
+        "sst = 11,660 - 11,000 = 660 sen",
+        "base = round_half_up(11,000 * 10,000 / 11,000) = 10,000 sen",
+        "serviceCharge = 11,000 - 10,000 = 1,000 sen"
+      ]
+    },
+    {
+      "id": "MY-SST-P1-001-ROUNDTRIP-10025",
+      "kind": "historical-regression",
+      "origin": "historical-regression",
+      "ruleVersion": "my-sst-2024-2026",
+      "evaluationDate": "2026-06-01",
+      "sourceRefs": [
+        "MY-SST-INVOICE-P1-001 (CODEX-REVIEW.md)"
+      ],
+      "input": {
+        "amount": "108.27",
+        "rateId": "svc8",
+        "direction": "incl",
+        "serviceCharge": false,
+        "exempt": false
+      },
+      "expected": {
+        "baseSen": "10025",
+        "serviceChargeSen": "0",
+        "sstSen": "802",
+        "totalSen": "10827",
+        "isPositiveInvoice": true
+      },
+      "derivation": [
+        "total = 10,827 sen (RM 108.27)",
+        "10,827 * 10,000 / 10,800 = 10,025.00 exactly -> base = 10,025 sen (RM 100.25)",
+        "sst = 10,827 - 10,025 = 802 sen (RM 8.02)"
+      ]
+    },
+    {
+      "id": "MY-SST-SLS5-INCL-105",
+      "kind": "normal",
+      "origin": "independent-hand-calculation",
+      "ruleVersion": "my-sst-2024-2026",
+      "evaluationDate": "2026-06-01",
+      "sourceRefs": [
+        "Sales Tax Act 2018 5% Reduced Rate"
+      ],
+      "input": {
+        "amount": "105.00",
+        "rateId": "sls5",
+        "direction": "incl",
+        "serviceCharge": false,
+        "exempt": false
+      },
+      "expected": {
+        "effectiveRateId": "sls5",
+        "ratePct": "5",
+        "baseSen": "10000",
+        "serviceChargeSen": "0",
+        "taxableSen": "10000",
+        "sstSen": "500",
+        "totalSen": "10500",
+        "isPositiveInvoice": true
+      },
+      "derivation": [
+        "total = 10,500 sen (RM 105.00)",
+        "base = round_half_up(10,500 * 10,000 / 10,500) = 10,000 sen (RM 100.00)",
+        "sst = 10,500 - 10,000 = 500 sen (RM 5.00)"
+      ]
+    },
+    {
+      "id": "MY-SST-CONSERVATION-001",
+      "kind": "boundary",
+      "origin": "independent-hand-calculation",
+      "ruleVersion": "my-sst-2024-2026",
+      "evaluationDate": "2026-06-01",
+      "sourceRefs": [
+        "Integer-sen conservation at RM 0.01"
+      ],
+      "input": {
+        "amount": "0.01",
+        "rateId": "svc8",
+        "direction": "incl",
+        "serviceCharge": false,
+        "exempt": false
+      },
+      "expected": {
+        "baseSen": "1",
+        "serviceChargeSen": "0",
+        "sstSen": "0",
+        "totalSen": "1",
+        "isPositiveInvoice": true
+      },
+      "derivation": [
+        "total = 1 sen",
+        "1 * 10,000 / 10,800 = 0.9259... -> round_half_up = 1 sen",
+        "sst = 1 - 1 = 0 sen; check 1 + 0 === 1"
+      ]
+    }
+  ],
+  "r230Probes": {
+    "amount": {
+      "basis": "MY-SST-AMOUNT-001: Non-negative MYR up to 1,000,000,000.00 (2 decimal sen digits), strict rejection of negative/malformed strings (MY-SST-INVOICE-P1-001)",
+      "digits": 2,
+      "decimal": ".",
+      "signed": false,
+      "empty": null,
+      "zero": 0,
+      "max": "100000000000",
+      "grouped": [
+        "1,000.00",
+        100000
+      ],
+      "extra": [
+        [
+          "-108.27",
+          null
+        ],
+        [
+          "−108.27",
+          null
+        ],
+        [
+          "100.123",
+          null
+        ],
+        [
+          "1,23",
+          null
+        ],
+        [
+          "１０８.２７",
+          10827
+        ],
+        [
+          "1000000000.01",
+          null
+        ]
+      ]
+    },
+    "fields": {
+      "amountField": {
+        "basis": "MY-SST-INVOICE-P1-001: Reject empty, negative, unicode minus, malformed, excess decimal, or overflow amounts; recover cleanly",
+        "field": "amount",
+        "outputId": "totalSen",
+        "evaluationDate": "2026-06-01",
+        "valid": [
+          "100.25",
+          10827
+        ],
+        "cases": [
+          [
+            "",
+            null
+          ],
+          [
+            "-108.27",
+            null
+          ],
+          [
+            "−108.27",
+            null
+          ],
+          [
+            "abc",
+            null
+          ],
+          [
+            "100.123",
+            null
+          ],
+          [
+            "1,2,3",
+            null
+          ],
+          [
+            "1000000000.01",
+            null
+          ],
+          [
+            "0.00",
+            0
+          ],
+          [
+            "1,000.00",
+            108000
+          ]
+        ]
+      }
+    },
+    "boundaries": {
+      "halfUpRoundingBoundary": {
+        "basis": "MY-SST-ROUND-HALF-UP-005: Exact HALF_UP boundary at RM 0.05 x 10% Sales Tax = 0.5 sen -> 1 sen",
+        "field": "amount",
+        "outputId": "sstSen",
+        "evaluationDate": "2026-06-01",
+        "before": [
+          {
+            "amount": "0.04",
+            "rateId": "sls10",
+            "direction": "excl",
+            "serviceCharge": false,
+            "exempt": false
+          },
+          0
+        ],
+        "at": [
+          {
+            "amount": "0.05",
+            "rateId": "sls10",
+            "direction": "excl",
+            "serviceCharge": false,
+            "exempt": false
+          },
+          1
+        ],
+        "after": [
+          {
+            "amount": "0.06",
+            "rateId": "sls10",
+            "direction": "excl",
+            "serviceCharge": false,
+            "exempt": false
+          },
+          1
+        ]
+      },
+      "positiveInvoiceBoundary": {
+        "basis": "MY-SST-INVOICE-P1-001: Zero-value invoice flag flips at RM 0.01",
+        "field": "amount",
+        "outputId": "isPositiveInvoice",
+        "evaluationDate": "2026-06-01",
+        "before": [
+          "0.00",
+          false
+        ],
+        "at": [
+          "0.01",
+          true
+        ],
+        "after": [
+          "0.02",
+          true
+        ]
+      },
+      "serviceChargeStackBoundary": {
+        "basis": "MY-SST-FB-SC-001: 10% F&B service charge stacks only on Service Tax, never Sales Tax or Exempt",
+        "field": "amount",
+        "outputId": "totalSen",
+        "evaluationDate": "2026-06-01",
+        "before": [
+          {
+            "amount": "100.00",
+            "rateId": "sls10",
+            "direction": "excl",
+            "serviceCharge": true,
+            "exempt": false
+          },
+          11000
+        ],
+        "at": [
+          {
+            "amount": "100.00",
+            "rateId": "svc6",
+            "direction": "excl",
+            "serviceCharge": true,
+            "exempt": false
+          },
+          11660
+        ],
+        "after": [
+          {
+            "amount": "100.00",
+            "rateId": "svc6",
+            "direction": "excl",
+            "serviceCharge": true,
+            "exempt": true
+          },
+          10000
+        ]
+      }
+    }
+  }
+}

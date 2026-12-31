@@ -58,3 +58,29 @@
 - **正式網址**：https://peterkuo.github.io/my-sst-invoice/
 - **發布版號**：v001
 - **公關佇列**：已透過 `publish-app.mjs my-sst-invoice --sync --queue` 投遞至 `webApps` 待合批收錄。
+
+## v002 同位取代完成紀錄（2026-12-31｜A 軌 `calculator-kit` v1.1.0 L1 換代）
+
+- **當前版本**：`v002 · Beta`（`version.js` = `v002`）
+- **架構層級**：**R254 母版 `A+F+G` · L1 純 JSON**（零 L2/L3 模組；`tools/calculator-kit/descriptor.json` 含 27 個 DAG 節點、`tools/oracles/index.json` 含 10 組獨立 Oracle＋`amount`/`fields`/`boundaries` 三類 R230 探針；編譯產出單庫自足 `calc-kit.js` / `calc-descriptor.js`）
+- **歷史基準封存**：`origin/main` = `b7281c8`（v001）；`HEAD` 前置 = `ba1d9a6`（`docs/LAW-SPEC.md` `R0-VERIFIED`）。原未提交之 `MY-SST-INVOICE-P1-001` 外掛 IIFE 已由 `calculator-kit` 嚴格解析與統一撤回狀態機根治取代。
+- **Parity Matrix 摘要（零功能閹割）**：
+  | 功能 / 定案項 | 狀態 | 備註 |
+  | --- | --- | --- |
+  | Quick Amount（Excl↔Incl，8%/6%/10%/5%/0%） | `preserved` | 全數改由 `descriptor.json` DAG（BigInt `HALF_UP`）計算 |
+  | Line Items 混合稅率與數量 × 單價精算 | `improved` | 改採 BigInt `qtyMilli × unitSen / 1000`；單筆刪除補 Toast Undo |
+  | 10% F&B 服務費疊加（Base+10% SC 再計 SST） | `preserved` | 僅限 Service Tax 且未免稅；隱藏於 Options 摺疊區 |
+  | `MY-SST-INVOICE-P1-001` 非法金額阻斷與禁出零元發票 | `corrected` | 負額／Unicode 負號／空值／超位數／超上限撤回 KPI 與 A4 預覽、停用匯出列印；`0.00` 顯示 KPI 但禁出正式發票；`@media print` 同步阻擋 |
+  | A4 列印、千分位一致、DRAFT 徽章、草稿註記 | `improved` | `@media print` 保留 `[hidden]` 防護；`UNIT`/`AMOUNT` 統一千分位；填妥買賣雙方自動隱藏 `DRAFT` |
+  | 跨分頁儲存安全（`my-sst-invoice.state` → `.v2`） | `improved` | `createRevisionSafeStorage` 無損遷移、寫回 v1 鏡像支援回退、外部衝突提示與損毀保留 |
+  | 50 步 Undo/Redo、公式明細摺疊、雙階複製備援 | `improved` | 皆沿用 `calculator-kit` 共享元件，保留 `[ms, en]` 雙語與 `LAW_META` |
+- **驗收證據（全綠）**：
+  - `node tools/check-law-spec.mjs my-sst-invoice --require-r0-verified`：**PASS**（`R0-VERIFIED`，0 err / 0 warn）
+  - 三方對拍（舊 `calc.js` × 新 `calculator-kit` × 獨立 BigInt Oracle）：**2,530 / 2,530 matched**（5,060 invariants passed，0 regression，0 unresolved）
+  - `node --test tools/verify.mjs tools/regression.test.mjs`：**27 / 27 PASS**（含 R245 遷移／回退演練、CSV 跳脫強化、R236 單庫閉包）
+  - `node tools/verify-calc-app.mjs my-sst-invoice --require-law-spec --smoke`：**PASS**（10 Oracle、5 R230 探針、`stability-lint --strict` **0 error(s), 0 warn(s)**、`stability-smoke` **8/8 gates**）
+  - `cdp-capture.mjs` 5 視窗（1280×800、390×844、844×390、offline、print）：**0 horizontal overflow**；手機 `<header>` `44px`、`#quickAmount` 完整落於首屏（`837px ≤ 844px`）
+  - **獨立唯讀評審團 2.1**：第 1 輪 `89 / 100`（1 P1：`.print-blocked-note` 螢幕端硬隱藏）→ 修繕 P1＋P2-1～P2-5＋P3 → 第 2 輪增量複驗 **`94 / 100 · GO`**（0 P0 / 0 P1 / 0 未解 P2；R105/R110/R099/R127/R053/R130/R203 全 Pass）。
+- **跨專案共通規範提案**：`R278`（`mutation-test.mjs` M14 動態挑選現有 R230 探針）、`R279`（`checkLawReviewDue` 明確規範 `>` vs `>=`）。
+- **後續轉正提醒**：摘除 `Beta` 前仍須補齊 18 語系 UI 與 `PERSONA-QA`；並留意跨年法規查核日 `reviewDue: 2027-01-01`（換代未自動順延）。
+- **發布狀態**：已完成 `v002` `git commit & push origin main` 並透過 `publish-app.mjs my-sst-invoice --sync --queue` 投遞 `directory-queue`（`regional-inventory.json` 屬 `webapp-kit` 共用庫，本對話依禁區不更動，待統籌窗口同步標記）。

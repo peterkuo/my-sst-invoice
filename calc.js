@@ -1,35 +1,106 @@
 'use strict';
 
-// Malaysia SST (Service Tax 8% / 6% & Sales Tax 10% / 5%) Invoice Calculation Engine.
-// Legal basis: Service Tax Act 2018, Service Tax (Rate of Tax) (Amendment) Order 2024,
-// Sales Tax Act 2018 — Royal Malaysian Customs Department (RMCD / JKDM).
-// All monetary arithmetic uses integer sen (1 MYR = 100 sen) for zero rounding drift.
+// Single-source-of-truth adapter delegating all Malaysia SST (Service Tax 8%/6% & Sales Tax 10%/5%)
+// calculations, rate tables, thresholds, rounding, and review dates to calculator-kit + descriptor.
+const CK = typeof CalculatorKit !== 'undefined'
+  ? CalculatorKit
+  : (typeof require === 'function' ? require('./calc-kit.js') : null);
+const DESCRIPTOR = typeof CalculatorDescriptor !== 'undefined'
+  ? CalculatorDescriptor
+  : (typeof require === 'function' ? require('./calc-descriptor.js') : null);
+
+if (!CK || !DESCRIPTOR) {
+  throw new Error('CalculatorKit runtime and CalculatorDescriptor must be loaded before calc.js');
+}
+
+const kitEngine = CK.createCalculatorEngine(DESCRIPTOR);
+const MY_PARAMS = DESCRIPTOR.params.my2026;
 
 const LAW_META = Object.freeze({
-  region: 'MY',
-  taxYear: '2025-2026',
-  effectiveFrom: '2024-03-01',
-  reviewDue: '2027-01-01',
-  authority: 'Royal Malaysian Customs Department (Jabatan Kastam Diraja Malaysia, RMCD)',
-  officialUrl: 'https://mysst.customs.gov.my/'
+  region: DESCRIPTOR.LAW_META.region,
+  taxYear: DESCRIPTOR.LAW_META.taxYear,
+  effectiveFrom: DESCRIPTOR.LAW_META.effectiveFrom,
+  reviewDue: DESCRIPTOR.LAW_META.reviewDue,
+  authority: DESCRIPTOR.LAW_META.authority,
+  officialUrl: DESCRIPTOR.LAW_META.officialUrl
 });
 
-const MAX_SEN = 100_000_000_000; // RM 1,000,000,000.00
-const SERVICE_CHARGE_BPS = 1000; // 10.00% optional F&B service charge
+const MAX_SEN = Number(MY_PARAMS.maxInputSen);
+const SERVICE_CHARGE_BPS = Number(MY_PARAMS.serviceChargeBps);
 
-const SST_RATES = Object.freeze({
-  svc8: Object.freeze({ id: 'svc8', category: 'service', pct: 8, bps: 800 }),
-  svc6: Object.freeze({ id: 'svc6', category: 'service', pct: 6, bps: 600 }),
-  sls10: Object.freeze({ id: 'sls10', category: 'sales', pct: 10, bps: 1000 }),
-  sls5: Object.freeze({ id: 'sls5', category: 'sales', pct: 5, bps: 500 }),
-  exempt0: Object.freeze({ id: 'exempt0', category: 'exempt', pct: 0, bps: 0 })
-});
+const SST_RATES = Object.freeze(
+  Object.fromEntries(
+    Object.entries(MY_PARAMS.rates).map(([id, spec]) => [
+      id,
+      Object.freeze({
+        id,
+        category: spec.category,
+        pct: Number(spec.pct),
+        bps: Number(spec.bps)
+      })
+    ])
+  )
+);
 
 const RATE_IDS = Object.freeze(['svc8', 'svc6', 'sls10', 'sls5']);
 
 function getRateSpec(rateId, exempt = false) {
   if (exempt) return SST_RATES.exempt0;
   return Object.hasOwn(SST_RATES, rateId) ? SST_RATES[rateId] : SST_RATES.svc8;
+}
+
+function parseMyrSenStrict(raw) {
+  if (typeof raw === 'number' && !Number.isFinite(raw)) {
+    return { ok: false, status: 'invalid', reason: 'non-finite-number', value: null };
+  }
+  const str = typeof raw === 'number'
+    ? String(raw)
+    : (typeof raw === 'bigint' ? raw.toString() : (raw === undefined || raw === null ? '' : String(raw)));
+  const parsed = CK.parseStrictInputNumber(str, {
+    digits: DESCRIPTOR.format.moneyDigits,
+    decimal: DESCRIPTOR.format.decimal,
+    group: DESCRIPTOR.format.group,
+    allowGrouping: true,
+    signed: false,
+    min: 0n,
+    max: BigInt(MAX_SEN)
+  });
+  if (parsed.status !== 'ok') {
+    return { ok: false, status: parsed.status, reason: parsed.reason || parsed.status, value: null };
+  }
+  return {
+    ok: true,
+    status: 'ok',
+    reason: null,
+    value: CK.toSafeIntegerOrThrow(parsed.value)
+  };
+}
+
+function parseQtyMilliStrict(raw) {
+  if (typeof raw === 'number' && !Number.isFinite(raw)) {
+    return { ok: false, status: 'invalid', reason: 'non-finite-qty', value: null };
+  }
+  const str = typeof raw === 'number'
+    ? String(raw)
+    : (typeof raw === 'bigint' ? raw.toString() : (raw === undefined || raw === null ? '' : String(raw)));
+  const parsed = CK.parseStrictInputNumber(str, {
+    digits: 3,
+    decimal: '.',
+    group: ',',
+    allowGrouping: true,
+    signed: false,
+    min: 1n,
+    max: 99_999_000n
+  });
+  if (parsed.status !== 'ok') {
+    return { ok: false, status: parsed.status, reason: parsed.reason || parsed.status, value: null };
+  }
+  return {
+    ok: true,
+    status: 'ok',
+    reason: null,
+    value: parsed.value
+  };
 }
 
 function clampSen(val, fallback = 0) {
@@ -40,11 +111,8 @@ function clampSen(val, fallback = 0) {
 
 function myrToSen(myrInput, fallbackSen = 0) {
   if (myrInput === '' || myrInput === null || myrInput === undefined) return fallbackSen;
-  const cleaned = String(myrInput).replaceAll(',', '').trim();
-  if (!cleaned) return fallbackSen;
-  const n = Number(cleaned);
-  if (!Number.isFinite(n)) return fallbackSen;
-  return clampSen(Math.round(n * 100), fallbackSen);
+  const parsed = parseMyrSenStrict(myrInput);
+  return parsed.ok ? parsed.value : fallbackSen;
 }
 
 function formatMyr(senInput) {
@@ -59,58 +127,80 @@ function formatMyr(senInput) {
 
 function formatInputMyr(senInput) {
   const sen = clampSen(senInput, 0);
-  return (sen / 100).toFixed(2);
+  return CK.formatMinorToDecimalString(BigInt(sen), 2, '.');
+}
+
+function projectEvalToBreakdown(evalRes, direction) {
+  const out = evalRes.snapshot.outputs;
+  return {
+    rateId: String(out.effectiveRateId),
+    category: String(out.rateCategory),
+    ratePct: CK.toSafeIntegerOrThrow(out.ratePct),
+    direction,
+    applyServiceCharge: Boolean(out.applyServiceCharge),
+    exempt: String(out.effectiveRateId) === 'exempt0',
+    baseSen: CK.toSafeIntegerOrThrow(out.baseSen),
+    serviceChargeSen: CK.toSafeIntegerOrThrow(out.serviceChargeSen),
+    taxableSen: CK.toSafeIntegerOrThrow(out.taxableSen),
+    sstSen: CK.toSafeIntegerOrThrow(out.sstSen),
+    totalSen: CK.toSafeIntegerOrThrow(out.totalSen)
+  };
+}
+
+function evaluateStrictBreakdown(rawAmountStr, rateId = 'svc8', direction = 'excl', options = {}) {
+  const dir = direction === 'incl' ? 'incl' : 'excl';
+  const exempt = Boolean(options.exempt);
+  const safeRateId = Object.hasOwn(SST_RATES, rateId) ? rateId : 'svc8';
+  const evalDate = options.evaluationDate ?? DESCRIPTOR.LAW_META.effectiveFrom;
+  const parsedAmt = parseMyrSenStrict(rawAmountStr);
+  if (!parsedAmt.ok) {
+    return {
+      status: parsedAmt.status,
+      errorField: 'amount',
+      reason: parsedAmt.reason,
+      actionsAllowed: false,
+      snapshot: null,
+      result: null
+    };
+  }
+  const evalRes = kitEngine.evaluate({
+    amount: CK.formatMinorToDecimalString(BigInt(parsedAmt.value), 2, '.'),
+    rateId: safeRateId,
+    direction: dir,
+    serviceCharge: Boolean(options.serviceCharge),
+    exempt
+  }, { evaluationDate: evalDate, now: options.now });
+
+  if (!evalRes.actionsAllowed || !evalRes.snapshot) {
+    return {
+      status: evalRes.status,
+      errorField: evalRes.errorField,
+      reason: evalRes.reason,
+      actionsAllowed: false,
+      snapshot: null,
+      result: null
+    };
+  }
+  return {
+    status: 'ok',
+    errorField: null,
+    reason: null,
+    actionsAllowed: true,
+    snapshot: evalRes.snapshot,
+    result: projectEvalToBreakdown(evalRes, dir)
+  };
 }
 
 function calculateBreakdownSen(amountSenInput, rateId = 'svc8', direction = 'excl', options = {}) {
   const amountSen = clampSen(amountSenInput, 0);
-  const dir = direction === 'incl' ? 'incl' : 'excl';
-  const exempt = Boolean(options.exempt);
-  const spec = getRateSpec(rateId, exempt);
-  const applyServiceCharge = Boolean(options.serviceCharge) && spec.category === 'service' && !exempt;
-  const rateBps = spec.bps;
-  const scBps = applyServiceCharge ? SERVICE_CHARGE_BPS : 0;
-
-  let baseSen = 0;
-  let serviceChargeSen = 0;
-  let taxableSen = 0;
-  let sstSen = 0;
-  let totalSen = 0;
-
-  if (dir === 'excl') {
-    baseSen = amountSen;
-    serviceChargeSen = scBps > 0 ? Math.round((baseSen * scBps) / 10000) : 0;
-    taxableSen = baseSen + serviceChargeSen;
-    sstSen = Math.round((taxableSen * rateBps) / 10000);
-    totalSen = taxableSen + sstSen;
-  } else {
-    totalSen = amountSen;
-    if (scBps > 0) {
-      // Total = Base * (1 + sc) * (1 + sst) -> solve taxable first for exact conservation.
-      taxableSen = Math.round((totalSen * 10000) / (10000 + rateBps));
-      sstSen = totalSen - taxableSen;
-      baseSen = Math.round((taxableSen * 10000) / (10000 + scBps));
-      serviceChargeSen = taxableSen - baseSen;
-    } else {
-      baseSen = Math.round((totalSen * 10000) / (10000 + rateBps));
-      serviceChargeSen = 0;
-      taxableSen = baseSen;
-      sstSen = totalSen - taxableSen;
-    }
+  const amountStr = CK.formatMinorToDecimalString(BigInt(amountSen), 2, '.');
+  const strict = evaluateStrictBreakdown(amountStr, rateId, direction, options);
+  if (!strict.actionsAllowed || !strict.result) {
+    throw new Error(`Calculation failed (${strict.status}): ${strict.reason}`);
   }
-
   return {
-    rateId: spec.id,
-    category: spec.category,
-    ratePct: spec.pct,
-    direction: dir,
-    applyServiceCharge,
-    exempt,
-    baseSen,
-    serviceChargeSen,
-    taxableSen,
-    sstSen,
-    totalSen
+    ...strict.result,
+    exempt: Boolean(options.exempt)
   };
 }
 
@@ -133,35 +223,62 @@ function normalizeItems(items, defaultRateId = 'svc8') {
   });
 }
 
-function calculateInvoice(config = {}) {
-  const mode = config.mode === 'items' ? 'items' : 'quick';
-  const direction = config.direction === 'incl' ? 'incl' : 'excl';
-  const rateId = Object.hasOwn(SST_RATES, config.rateId) ? config.rateId : 'svc8';
-  const exempt = Boolean(config.exempt);
-  const serviceCharge = Boolean(config.serviceCharge);
-  const quickSen = clampSen(config.quickSen, 100000);
-  const quickDesc = String(config.quickDesc ?? '').slice(0, 140);
-
-  const rawLines = mode === 'quick'
-    ? [{ id: 1, desc: quickDesc, qty: 1, unitSen: quickSen, rateId }]
-    : normalizeItems(config.items, rateId);
-
-  let baseSen = 0;
-  let serviceChargeSen = 0;
-  let taxableSen = 0;
-  let sstSen = 0;
-  let totalSen = 0;
+function aggregateValidatedLines(mode, direction, rateId, exempt, serviceCharge, preparedLines, options = {}) {
+  let baseSen = 0n;
+  let serviceChargeSen = 0n;
+  let taxableSen = 0n;
+  let sstSen = 0n;
+  let totalSen = 0n;
+  let lastSnapshot = null;
   const byRate = {};
+  const evalDate = options.evaluationDate ?? DESCRIPTOR.LAW_META.effectiveFrom;
 
-  const lines = rawLines.map(line => {
-    const enteredSen = clampSen(Math.round(line.qty * line.unitSen), 0);
+  const lines = [];
+  for (let i = 0; i < preparedLines.length; i++) {
+    const line = preparedLines[i];
+    const enteredSenBig = CK.divRoundBigInt(line.qtyMilli * BigInt(line.unitSen), 1000n, 'HALF_UP');
+    if (enteredSenBig > BigInt(MAX_SEN)) {
+      return {
+        status: 'outOfRange',
+        errorField: 'unit',
+        errorLineIndex: i,
+        reason: 'line-total-overflow',
+        actionsAllowed: false,
+        canIssueInvoice: false,
+        snapshot: null,
+        invoice: null
+      };
+    }
     const lineRateId = mode === 'quick' ? rateId : line.rateId;
-    const bd = calculateBreakdownSen(enteredSen, lineRateId, direction, { exempt, serviceCharge });
-    baseSen += bd.baseSen;
-    serviceChargeSen += bd.serviceChargeSen;
-    taxableSen += bd.taxableSen;
-    sstSen += bd.sstSen;
-    totalSen += bd.totalSen;
+    const evalRes = kitEngine.evaluate({
+      amount: CK.formatMinorToDecimalString(enteredSenBig, 2, '.'),
+      rateId: lineRateId,
+      direction,
+      serviceCharge,
+      exempt
+    }, { evaluationDate: evalDate, now: options.now });
+
+    if (!evalRes.actionsAllowed || !evalRes.snapshot) {
+      return {
+        status: evalRes.status,
+        errorField: evalRes.errorField,
+        errorLineIndex: i,
+        reason: evalRes.reason,
+        actionsAllowed: false,
+        canIssueInvoice: false,
+        snapshot: null,
+        invoice: null
+      };
+    }
+    lastSnapshot = evalRes.snapshot;
+    const bd = projectEvalToBreakdown(evalRes, direction);
+    bd.exempt = exempt;
+
+    baseSen += BigInt(bd.baseSen);
+    serviceChargeSen += BigInt(bd.serviceChargeSen);
+    taxableSen += BigInt(bd.taxableSen);
+    sstSen += BigInt(bd.sstSen);
+    totalSen += BigInt(bd.totalSen);
 
     if (!byRate[bd.rateId]) {
       byRate[bd.rateId] = {
@@ -179,17 +296,20 @@ function calculateInvoice(config = {}) {
     byRate[bd.rateId].sstSen += bd.sstSen;
     byRate[bd.rateId].totalSen += bd.totalSen;
 
-    return {
-      ...line,
-      enteredSen,
+    lines.push({
+      id: line.id,
+      desc: line.desc,
+      qty: Number(line.qtyMilli) / 1000,
+      unitSen: line.unitSen,
+      enteredSen: CK.toSafeIntegerOrThrow(enteredSenBig),
       ...bd
-    };
-  });
+    });
+  }
 
   const activeRates = Object.values(byRate);
   const primaryRate = activeRates.length === 1 ? activeRates[0] : getRateSpec(rateId, exempt);
-
-  return {
+  const totalSenNum = CK.toSafeIntegerOrThrow(totalSen);
+  const invoice = {
     mode,
     direction,
     rateId,
@@ -200,22 +320,144 @@ function calculateInvoice(config = {}) {
     isMixedRates: activeRates.length > 1,
     primaryRatePct: primaryRate.ratePct ?? primaryRate.pct,
     primaryCategory: primaryRate.category,
-    baseSen,
-    serviceChargeSen,
-    taxableSen,
-    sstSen,
-    totalSen
+    baseSen: CK.toSafeIntegerOrThrow(baseSen),
+    serviceChargeSen: CK.toSafeIntegerOrThrow(serviceChargeSen),
+    taxableSen: CK.toSafeIntegerOrThrow(taxableSen),
+    sstSen: CK.toSafeIntegerOrThrow(sstSen),
+    totalSen: totalSenNum
+  };
+
+  return {
+    status: 'ok',
+    errorField: null,
+    errorLineIndex: null,
+    reason: null,
+    actionsAllowed: true,
+    canIssueInvoice: totalSen > 0n,
+    snapshot: lastSnapshot,
+    invoice
   };
 }
 
+function evaluateStrictInvoice(config = {}, options = {}) {
+  const mode = config.mode === 'items' ? 'items' : 'quick';
+  const direction = config.direction === 'incl' ? 'incl' : 'excl';
+  const rateId = Object.hasOwn(SST_RATES, config.rateId) ? config.rateId : 'svc8';
+  const exempt = Boolean(config.exempt);
+  const serviceCharge = Boolean(config.serviceCharge);
+
+  if (mode === 'quick') {
+    const raw = config.quickRaw !== undefined ? config.quickRaw : formatInputMyr(config.quickSen ?? 0);
+    const amt = parseMyrSenStrict(raw);
+    if (!amt.ok) {
+      return {
+        status: amt.status,
+        errorField: 'quickAmount',
+        errorLineIndex: null,
+        reason: amt.reason,
+        actionsAllowed: false,
+        canIssueInvoice: false,
+        snapshot: null,
+        invoice: null
+      };
+    }
+    return aggregateValidatedLines(
+      mode, direction, rateId, exempt, serviceCharge,
+      [{ id: 1, desc: String(config.quickDesc ?? '').slice(0, 140), qtyMilli: 1000n, unitSen: amt.value, rateId }],
+      options
+    );
+  }
+
+  const rawItems = Array.isArray(config.items) ? config.items.slice(0, 50) : [];
+  if (!rawItems.length) {
+    return {
+      status: 'missing',
+      errorField: 'items',
+      errorLineIndex: 0,
+      reason: 'empty-items',
+      actionsAllowed: false,
+      canIssueInvoice: false,
+      snapshot: null,
+      invoice: null
+    };
+  }
+
+  const prepared = [];
+  for (let i = 0; i < rawItems.length; i++) {
+    const item = rawItems[i];
+    const qtyRaw = item?.qtyRaw !== undefined ? item.qtyRaw : String(item?.qty ?? '');
+    const unitRaw = item?.unitRaw !== undefined ? item.unitRaw : formatInputMyr(item?.unitSen ?? 0);
+    const qCheck = parseQtyMilliStrict(qtyRaw);
+    if (!qCheck.ok) {
+      return {
+        status: qCheck.status,
+        errorField: 'qty',
+        errorLineIndex: i,
+        reason: qCheck.reason,
+        actionsAllowed: false,
+        canIssueInvoice: false,
+        snapshot: null,
+        invoice: null
+      };
+    }
+    const uCheck = parseMyrSenStrict(unitRaw);
+    if (!uCheck.ok) {
+      return {
+        status: uCheck.status,
+        errorField: 'unit',
+        errorLineIndex: i,
+        reason: uCheck.reason,
+        actionsAllowed: false,
+        canIssueInvoice: false,
+        snapshot: null,
+        invoice: null
+      };
+    }
+    prepared.push({
+      id: Number(item?.id) || i + 1,
+      desc: String(item?.desc ?? '').slice(0, 140),
+      qtyMilli: qCheck.value,
+      unitSen: uCheck.value,
+      rateId: Object.hasOwn(SST_RATES, item?.rateId) ? item.rateId : rateId
+    });
+  }
+
+  return aggregateValidatedLines(mode, direction, rateId, exempt, serviceCharge, prepared, options);
+}
+
+function calculateInvoice(config = {}) {
+  const mode = config.mode === 'items' ? 'items' : 'quick';
+  const direction = config.direction === 'incl' ? 'incl' : 'excl';
+  const rateId = Object.hasOwn(SST_RATES, config.rateId) ? config.rateId : 'svc8';
+  const exempt = Boolean(config.exempt);
+  const serviceCharge = Boolean(config.serviceCharge);
+  const quickSen = clampSen(config.quickSen, 100000);
+  const quickDesc = String(config.quickDesc ?? '').slice(0, 140);
+
+  const rawLines = mode === 'quick'
+    ? [{ id: 1, desc: quickDesc, qty: 1, unitSen: quickSen, rateId }]
+    : normalizeItems(config.items, rateId);
+
+  const prepared = rawLines.map(line => ({
+    ...line,
+    qtyMilli: BigInt(Math.round(line.qty * 1000))
+  }));
+
+  const agg = aggregateValidatedLines(mode, direction, rateId, exempt, serviceCharge, prepared);
+  if (!agg.actionsAllowed || !agg.invoice) {
+    throw new Error(`Invoice calculation failed (${agg.status}): ${agg.reason}`);
+  }
+  return agg.invoice;
+}
+
 function addDaysUtc(isoDateStr, daysInput = 0) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDateStr || '').trim());
+  const parsed = isoDateStr ? CK.parseStrictIsoDate(String(isoDateStr).trim()) : { status: 'missing' };
   const days = Math.round(Number(daysInput) || 0);
   let y, m, d;
-  if (match) {
-    y = Number(match[1]);
-    m = Number(match[2]) - 1;
-    d = Number(match[3]);
+  if (parsed.status === 'ok') {
+    y = parsed.value.year;
+    m = parsed.value.month - 1;
+    d = parsed.value.day;
   } else {
     const now = new Date();
     y = now.getUTCFullYear();
@@ -236,18 +478,25 @@ function isLawReviewDue(nowInput = new Date(), meta = LAW_META) {
   return isoToday >= String(meta.reviewDue || '2027-01-01');
 }
 
+function needsLawReview(now = new Date()) {
+  return isLawReviewDue(now, LAW_META);
+}
+
 function validateSstNo(raw) {
   const cleaned = String(raw || '').trim().toUpperCase();
   if (!cleaned) return { state: 'empty', normalized: '' };
-  // RMCD MySST registration pattern: e.g. W10-2408-32000123 or B16-1808-32100001
   const valid = /^[A-Z]\d{2}-\d{4}-\d{8}$/.test(cleaned);
   return { state: valid ? 'valid' : 'hint', normalized: cleaned };
 }
 
 function escapeCsvCell(value) {
   const s = String(value ?? '');
-  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  const safe = /^[\s\u0000-\u001F]*[=+\-@\t\r\n]/.test(s) ? `'${s}` : s;
   return `"${safe.replaceAll('"', '""')}"`;
+}
+
+function formatCsvNumber(minorSen) {
+  return CK.formatCsvCell({ kind: 'validated-number', minor: BigInt(minorSen), digits: 2 });
 }
 
 function buildInvoiceCsv(invoice, meta = {}) {
@@ -257,21 +506,31 @@ function buildInvoiceCsv(invoice, meta = {}) {
     [],
     ['Item', 'Qty', 'Unit Price (MYR)', 'Tax Rate', 'Pre-Tax (MYR)', 'Service Charge 10% (MYR)', 'SST (MYR)', 'Line Total (MYR)']
   ];
+  const lines = rows.map(r => r.map(escapeCsvCell).join(','));
   for (const line of invoice.lines) {
-    rows.push([
-      line.desc || 'Taxable supply',
-      String(line.qty),
-      formatInputMyr(line.unitSen),
-      `${line.ratePct}%`,
-      formatInputMyr(line.baseSen),
-      formatInputMyr(line.serviceChargeSen),
-      formatInputMyr(line.sstSen),
-      formatInputMyr(line.totalSen)
-    ]);
+    lines.push([
+      escapeCsvCell(line.desc || 'Taxable supply'),
+      CK.formatCsvCell({ kind: 'validated-number', minor: BigInt(Math.round(line.qty * 1000)), digits: 3 }),
+      formatCsvNumber(line.unitSen),
+      escapeCsvCell(`${line.ratePct}%`),
+      formatCsvNumber(line.baseSen),
+      formatCsvNumber(line.serviceChargeSen),
+      formatCsvNumber(line.sstSen),
+      formatCsvNumber(line.totalSen)
+    ].join(','));
   }
-  rows.push([]);
-  rows.push(['TOTAL', '', '', '', formatInputMyr(invoice.baseSen), formatInputMyr(invoice.serviceChargeSen), formatInputMyr(invoice.sstSen), formatInputMyr(invoice.totalSen)]);
-  return '\uFEFF' + rows.map(r => r.map(escapeCsvCell).join(',')).join('\r\n');
+  lines.push('');
+  lines.push([
+    escapeCsvCell('TOTAL'),
+    '',
+    '',
+    '',
+    formatCsvNumber(invoice.baseSen),
+    formatCsvNumber(invoice.serviceChargeSen),
+    formatCsvNumber(invoice.sstSen),
+    formatCsvNumber(invoice.totalSen)
+  ].join(','));
+  return '\uFEFF' + lines.join('\r\n');
 }
 
 if (typeof module !== 'undefined') {
@@ -282,14 +541,19 @@ if (typeof module !== 'undefined') {
     SST_RATES,
     RATE_IDS,
     getRateSpec,
+    parseMyrSenStrict,
+    parseQtyMilliStrict,
     clampSen,
     myrToSen,
     formatMyr,
     formatInputMyr,
+    evaluateStrictBreakdown,
+    evaluateStrictInvoice,
     calculateBreakdownSen,
     calculateInvoice,
     addDaysUtc,
     isLawReviewDue,
+    needsLawReview,
     validateSstNo,
     escapeCsvCell,
     buildInvoiceCsv

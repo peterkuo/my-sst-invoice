@@ -17,6 +17,8 @@
   <link rel="stylesheet" href="./style.css">
   <script defer src="./version.js"></script>
   <script defer src="./locales.js"></script>
+  <script defer src="./calc-kit.js"></script>
+  <script defer src="./calc-descriptor.js"></script>
   <script defer src="./calc.js"></script>
   <script defer src="./app.js"></script>
   <script defer src="./site.js"></script>
@@ -43,7 +45,11 @@
           <small class="byline">by TaiOne</small>
         </span>
       </div>
-      <button id="help" type="button" aria-label="Help" aria-haspopup="dialog">?</button>
+      <div class="top-actions">
+        <button id="undoStepBtn" type="button" class="icon-btn" aria-label="Undo" disabled>↶</button>
+        <button id="redoStepBtn" type="button" class="icon-btn" aria-label="Redo" disabled>↷</button>
+        <button id="help" type="button" aria-label="Help" aria-haspopup="dialog">?</button>
+      </div>
     </header>
 
     <div id="lawReviewBanner" class="law-banner" role="status" hidden>
@@ -52,6 +58,11 @@
         <path d="M12 10v4M12 17h.01"/>
       </svg>
       <span data-text="lawReviewWarn"></span>
+    </div>
+
+    <div id="storageBanner" class="ck-banner ck-banner-danger" role="status" hidden>
+      <span data-text="storageRecoveryMsg"></span>
+      <button id="recoverStorageBtn" type="button" class="btn-banner" data-text="storageRecoverBtn">Reset saved data</button>
     </div>
 
     <nav class="tabs" role="tablist" aria-label="Views">
@@ -80,7 +91,7 @@
               </div>
             </div>
 
-            <div class="field">
+            <div id="globalRateWrap" class="field">
               <span class="label" data-text="rateLabel">Malaysia SST rate</span>
               <div class="rate-grid" role="group">
                 <button type="button" class="rate-btn" data-rate="svc8" aria-pressed="true">
@@ -103,12 +114,13 @@
             </div>
 
             <div id="quickAmountWrap" class="field">
-              <label for="quickAmount" class="label" data-text="amountLabel">Amount (MYR / RM)</label>
+              <label id="quickAmountLabel" for="quickAmount" class="label" data-text="amountLabelExcl">Amount (Excl. SST, MYR / RM)</label>
               <div class="stepper">
                 <button id="amountDown" type="button" aria-label="-50">−50</button>
-                <input id="quickAmount" type="number" inputmode="decimal" size="1" min="0" max="1000000000" step="0.01" value="1000.00" dir="ltr">
+                <input id="quickAmount" type="text" inputmode="decimal" autocomplete="off" size="1" value="1000.00" dir="ltr">
                 <button id="amountUp" type="button" aria-label="+50">+50</button>
               </div>
+              <p id="quickAmountError" class="field-error" role="alert" hidden data-text="amountInvalidHint"></p>
               <div class="preset-row" role="group" aria-label="Quick amounts">
                 <button type="button" class="preset-btn tabular" data-preset="100">RM 100</button>
                 <button type="button" class="preset-btn tabular" data-preset="500">RM 500</button>
@@ -122,6 +134,7 @@
                 <span class="label" data-text="itemsLabel">Invoice line items</span>
               </div>
               <div id="itemsList" class="items-list"></div>
+              <p id="itemsError" class="field-error" role="alert" hidden data-text="itemInvalidHint"></p>
               <button id="addItemBtn" type="button" class="btn-secondary" data-text="addItem">+ Add line item</button>
             </div>
 
@@ -206,6 +219,17 @@
       </div>
 
       <div class="right-col">
+        <section id="invalidDraftCard" class="card draft-blocked-card" role="alert" hidden>
+          <div class="draft-blocked-head">
+            <svg class="warn-ico" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 4L3 20h18z"/>
+              <path d="M12 10v4M12 17h.01"/>
+            </svg>
+            <strong data-text="draftBlockedTitle">Invoice preview paused</strong>
+          </div>
+          <p id="draftBlockedReason" class="draft-blocked-reason" data-text="draftBlockedSummary"></p>
+        </section>
+
         <section id="heroCard" class="card hero-card" aria-live="polite">
           <div class="hero-head">
             <span id="heroTitle" class="label" data-text="heroTitleIncl">Total Payable (Incl. SST)</span>
@@ -235,8 +259,34 @@
               <strong id="bdTotalVal" class="tabular accent-text" dir="ltr">RM 1,080.00</strong>
             </div>
           </div>
+          <p id="zeroInvoiceHint" class="zero-hint" role="status" hidden data-text="zeroInvoiceHint"></p>
+          <details id="formulaTrace" class="ck-trace">
+            <summary data-text="traceSummary">Formula &amp; statutory rounding</summary>
+            <ul class="ck-trace-list">
+              <li>
+                <span data-text="traceRuleLabel">Active rule pack</span>
+                <strong id="traceRuleVal" dir="ltr">my-sst-2024-2026</strong>
+              </li>
+              <li>
+                <span data-text="traceRoundingLabel">Statutory rounding</span>
+                <strong data-text="traceRoundingVal">Nearest RM 0.01 (HALF_UP)</strong>
+              </li>
+              <li>
+                <span data-text="traceFormulaLabel">Calculation formula</span>
+                <strong id="traceFormulaVal" dir="ltr">SST = round(taxable × 8%)</strong>
+              </li>
+            </ul>
+          </details>
           <p id="resultDisclaimer" class="disclaimer" data-text="disclaimerShort"></p>
         </section>
+
+        <div id="copyFallbackBox" class="ck-copy-fallback" hidden>
+          <div class="ck-copy-fallback-head">
+            <small class="label" data-text="copyManualHint">Press Ctrl+C / Copy to copy this breakdown:</small>
+            <button id="closeCopyFallbackBtn" type="button" class="icon-btn" data-text="closeCopyBox">Hide</button>
+          </div>
+          <textarea id="copyFallbackArea" readonly rows="4" aria-label="Copy summary fallback"></textarea>
+        </div>
 
         <section id="panelPreview" class="panel preview-panel" aria-labelledby="tabPreview">
           <div class="preview-actions">
@@ -254,6 +304,8 @@
             </button>
           </div>
 
+          <p id="printBlockedNote" class="print-blocked-note" hidden data-text="printBlockedNote"></p>
+
           <article id="invoiceSheet" class="invoice-sheet" aria-label="Tax invoice preview">
             <div class="inv-top">
               <div class="inv-sender">
@@ -262,7 +314,10 @@
                 <div id="docSupplierAddr" class="inv-sender-addr"></div>
               </div>
               <div class="inv-title-block">
-                <div class="inv-heading" data-text="docTitle">TAX INVOICE</div>
+                <div class="inv-heading-row">
+                  <span id="docDraftBadge" class="inv-draft-badge" data-text="draftBadge">DRAFT</span>
+                  <div class="inv-heading" data-text="docTitle">TAX INVOICE</div>
+                </div>
                 <dl class="inv-meta-dl tabular">
                   <div><dt data-text="docInvNo">Invoice No.</dt><dd id="docInvNo" dir="ltr">INV-2026-001</dd></div>
                   <div><dt data-text="docDate">Date</dt><dd id="docIssueDate" dir="ltr"></dd></div>

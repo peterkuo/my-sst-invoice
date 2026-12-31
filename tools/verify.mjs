@@ -458,3 +458,26 @@ test('UTC date arithmetic, SST format check, and CSV formula injection protectio
   assert.ok(csv.includes('"\'@Evil"'));
   assert.ok(csv.includes('"\'-Client"'));
 });
+
+test('R236 single-repo calculator-kit closure, lockfile, and SW/offline inclusion', () => {
+  for (const rel of [
+    'calc-kit.js',
+    'calc-descriptor.js',
+    'tools/calculator-kit/descriptor.json',
+    'tools/calculator-kit/calculator-kit.lock.json',
+    'tools/oracles/index.json',
+    'tools/batch-profile.json',
+    'tools/batch-probes.mjs'
+  ]) {
+    assert.ok(existsSync(rel), 'Missing calculator-kit artifact: ' + rel);
+  }
+  const sw = read('sw.js');
+  assert.ok(sw.includes("'./calc-kit.js'"));
+  assert.ok(sw.includes("'./calc-descriptor.js'"));
+  const offline = read('offline.html');
+  assert.ok(offline.includes('CalculatorKit'));
+  assert.ok(offline.includes('CalculatorDescriptor'));
+  for (const file of ['calc-kit.js', 'calc-descriptor.js', 'calc.js', 'app.js']) {
+    assert.doesNotMatch(read(file), /webapp-kit/, file + ' must not reference webapp-kit (R236)');
+  }
+});

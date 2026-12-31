@@ -2,17 +2,27 @@
 
 const el = id => document.getElementById(id);
 const langStorageKey = 'my-sst-invoice.language';
-const stateStorageKey = 'my-sst-invoice.state';
+const legacyStateKey = 'my-sst-invoice.state';
 const language = el('language');
 const dialog = document.querySelector('dialog');
 const toast = el('toast');
 const toastText = el('toastText');
 const toastUndo = el('toastUndo');
+const undoStepBtn = el('undoStepBtn');
+const redoStepBtn = el('redoStepBtn');
+const storageBanner = el('storageBanner');
+const recoverStorageBtn = el('recoverStorageBtn');
+const copyFallbackBox = el('copyFallbackBox');
+const copyFallbackArea = el('copyFallbackArea');
+const closeCopyFallbackBtn = el('closeCopyFallbackBtn');
 
 let toastTimer = 0;
 let undoHandler = null;
 let isDirty = false;
 let nextItemId = 3;
+let lastEval = null;
+let inspectedOrphanLockRaw = null;
+let persistSeq = 0;
 
 function currentLang() {
   return choice || detectLanguage(navigator.languages, navigator.language);
@@ -65,6 +75,7 @@ for (const [code, text] of Object.entries(messages)) language.add(new Option(tex
 function defaultState() {
   const today = addDaysUtc(null, 0);
   return {
+    schemaVersion: 2,
     tab: 'calc',
     mode: 'quick',
     direction: 'excl',
@@ -87,46 +98,347 @@ function defaultState() {
   };
 }
 
-function loadState() {
+function isValidItem(item) {
+  if (!item || typeof item !== 'object') return false;
+  const qty = Number(item.qty);
+  const unitSen = Number(item.unitSen);
+  if (!Number.isFinite(qty) || qty <= 0 || qty > 99999) return false;
+  if (!Number.isSafeInteger(unitSen) || unitSen < 0 || unitSen > MAX_SEN) return false;
+  if (!Object.hasOwn(SST_RATES, item.rateId)) return false;
+  return true;
+}
+
+function isValidV2State(s) {
+  if (!s || typeof s !== 'object' || s.schemaVersion !== 2) return false;
+  if (!['calc', 'details', 'preview'].includes(s.tab)) return false;
+  if (s.mode !== 'quick' && s.mode !== 'items') return false;
+  if (s.direction !== 'excl' && s.direction !== 'incl') return false;
+  if (!Object.hasOwn(SST_RATES, s.rateId) || s.rateId === 'exempt0') return false;
+  if (!Number.isSafeInteger(s.quickSen) || s.quickSen < 0 || s.quickSen > MAX_SEN) return false;
+  if (typeof s.serviceCharge !== 'boolean' || typeof s.exempt !== 'boolean') return false;
+  if (!Array.isArray(s.items) || s.items.length < 1 || s.items.length > 50) return false;
+  if (!s.items.every(isValidItem)) return false;
+  if (![0, 7, 14, 30].includes(Number(s.dueDays))) return false;
+  if (CalculatorKit.parseStrictIsoDate(String(s.issueDate || '')).status !== 'ok') return false;
+  return true;
+}
+
+function sanitizeV1ToV2(v1) {
+  if (!v1 || typeof v1 !== 'object' || Array.isArray(v1)) return null;
   const base = defaultState();
-  try {
-    const raw = localStorage.getItem(stateStorageKey);
-    if (!raw) return base;
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return base;
-    return {
-      ...base,
-      mode: parsed.mode === 'items' ? 'items' : 'quick',
-      direction: parsed.direction === 'incl' ? 'incl' : 'excl',
-      rateId: Object.hasOwn(SST_RATES, parsed.rateId) && parsed.rateId !== 'exempt0' ? parsed.rateId : 'svc8',
-      quickSen: clampSen(parsed.quickSen, base.quickSen),
-      serviceCharge: Boolean(parsed.serviceCharge),
-      exempt: Boolean(parsed.exempt),
-      items: Array.isArray(parsed.items) && parsed.items.length ? parsed.items.slice(0, 50) : base.items,
-      supplierName: String(parsed.supplierName || '').slice(0, 120),
-      supplierSstNo: String(parsed.supplierSstNo || '').slice(0, 40),
-      supplierAddr: String(parsed.supplierAddr || '').slice(0, 200),
-      customerName: String(parsed.customerName || '').slice(0, 120),
-      customerAddr: String(parsed.customerAddr || '').slice(0, 200),
-      invoiceNo: String(parsed.invoiceNo || base.invoiceNo).slice(0, 60),
-      issueDate: /^\d{4}-\d{2}-\d{2}$/.test(parsed.issueDate || '') ? parsed.issueDate : base.issueDate,
-      dueDays: [0, 7, 14, 30].includes(Number(parsed.dueDays)) ? Number(parsed.dueDays) : 14,
-      invoiceNotes: String(parsed.invoiceNotes || '').slice(0, 200)
-    };
-  } catch {
-    return base;
+  const rawQuick = Number(v1.quickSen);
+  if (v1.quickSen !== undefined && (!Number.isFinite(rawQuick) || rawQuick < 0 || rawQuick > MAX_SEN)) {
+    return null;
   }
+  const rateId = Object.hasOwn(SST_RATES, v1.rateId) && v1.rateId !== 'exempt0' ? v1.rateId : base.rateId;
+  const items = Array.isArray(v1.items) && v1.items.length
+    ? v1.items.slice(0, 50).map((it, idx) => {
+      const q = Number(it?.qty);
+      const u = Number(it?.unitSen);
+      if (!Number.isFinite(q) || q <= 0 || q > 99999) return null;
+      if (!Number.isFinite(u) || u < 0 || u > MAX_SEN) return null;
+      return {
+        id: Number(it?.id) || idx + 1,
+        desc: String(it?.desc || '').slice(0, 140),
+        qty: Math.round(q * 1000) / 1000,
+        unitSen: Math.round(u),
+        rateId: Object.hasOwn(SST_RATES, it?.rateId) ? it.rateId : rateId
+      };
+    })
+    : base.items;
+  if (items.some(x => x === null)) return null;
+
+  const candidate = {
+    schemaVersion: 2,
+    tab: ['calc', 'details', 'preview'].includes(v1.tab) ? v1.tab : 'calc',
+    mode: v1.mode === 'items' ? 'items' : 'quick',
+    direction: v1.direction === 'incl' ? 'incl' : 'excl',
+    rateId,
+    quickSen: v1.quickSen === undefined ? base.quickSen : Math.round(rawQuick),
+    serviceCharge: Boolean(v1.serviceCharge),
+    exempt: Boolean(v1.exempt),
+    items,
+    supplierName: String(v1.supplierName || '').slice(0, 120),
+    supplierSstNo: String(v1.supplierSstNo || '').slice(0, 40),
+    supplierAddr: String(v1.supplierAddr || '').slice(0, 200),
+    customerName: String(v1.customerName || '').slice(0, 120),
+    customerAddr: String(v1.customerAddr || '').slice(0, 200),
+    invoiceNo: String(v1.invoiceNo || base.invoiceNo).slice(0, 60),
+    issueDate: CalculatorKit.parseStrictIsoDate(String(v1.issueDate || '')).status === 'ok' ? v1.issueDate : base.issueDate,
+    dueDays: [0, 7, 14, 30].includes(Number(v1.dueDays)) ? Number(v1.dueDays) : 14,
+    invoiceNotes: String(v1.invoiceNotes || '').slice(0, 200)
+  };
+  return isValidV2State(candidate) ? candidate : null;
 }
 
-let state = loadState();
+function projectV2ToV1(v2) {
+  if (!isValidV2State(v2)) return { lossless: false, v1State: null };
+  return {
+    lossless: true,
+    v1State: {
+      tab: v2.tab,
+      mode: v2.mode,
+      direction: v2.direction,
+      rateId: v2.rateId,
+      quickSen: v2.quickSen,
+      serviceCharge: v2.serviceCharge,
+      exempt: v2.exempt,
+      items: v2.items.map(it => ({ ...it })),
+      supplierName: v2.supplierName,
+      supplierSstNo: v2.supplierSstNo,
+      supplierAddr: v2.supplierAddr,
+      customerName: v2.customerName,
+      customerAddr: v2.customerAddr,
+      invoiceNo: v2.invoiceNo,
+      issueDate: v2.issueDate,
+      dueDays: v2.dueDays,
+      invoiceNotes: v2.invoiceNotes
+    }
+  };
+}
+
+const storageCtrl = CalculatorKit.createRevisionSafeStorage({
+  appId: 'my-sst-invoice',
+  legacyKey: legacyStateKey,
+  v2Key: 'my-sst-invoice.state.v2',
+  defaultState: defaultState(),
+  validateV2: isValidV2State,
+  transformV1ToV2: sanitizeV1ToV2,
+  projectV2ToV1
+});
+
+const initialLoad = storageCtrl.load();
+let state = cloneState(initialLoad.state);
+let storageBannerMode = initialLoad.needsRecovery ? initialLoad.status : null;
+// Keep unvalidated raw input strings strictly separate from persisted valid state!
+let rawQuickAmount = formatInputMyr(state.quickSen);
+let itemDrafts = new Map();
+
+function resetItemDraftsFromState() {
+  itemDrafts = new Map(
+    state.items.map(it => [it.id, { qtyRaw: String(it.qty), unitRaw: formatInputMyr(it.unitSen) }])
+  );
+}
+resetItemDraftsFromState();
 nextItemId = Math.max(2, ...state.items.map(it => Number(it.id) || 0)) + 1;
-
-function saveState() {
-  try { localStorage.setItem(stateStorageKey, JSON.stringify(state)); } catch {}
-}
 
 function cloneState(src) {
   return JSON.parse(JSON.stringify(src));
+}
+
+function captureHistorySnapshot() {
+  return {
+    state: cloneState(state),
+    rawQuickAmount,
+    itemDrafts: Object.fromEntries(itemDrafts.entries())
+  };
+}
+
+const historyStack = CalculatorKit.createHistoryStack({
+  limit: 50,
+  initial: captureHistorySnapshot()
+});
+
+function syncHistoryButtons() {
+  if (undoStepBtn) undoStepBtn.disabled = !historyStack.canUndo();
+  if (redoStepBtn) redoStepBtn.disabled = !historyStack.canRedo();
+}
+
+function syncStorageBannerUi() {
+  if (!storageBanner) return;
+  const t = messages[currentLang()];
+  if (!storageBannerMode) {
+    storageBanner.hidden = true;
+    return;
+  }
+  storageBanner.hidden = false;
+  const msgSpan = storageBanner.querySelector('span');
+  if (storageBannerMode === 'orphan-lock-confirm') {
+    if (msgSpan) msgSpan.textContent = t.orphanLockConfirmMsg;
+    if (recoverStorageBtn) {
+      recoverStorageBtn.hidden = false;
+      recoverStorageBtn.textContent = t.orphanLockConfirmBtn;
+    }
+    return;
+  }
+  const isConflict =
+    storageBannerMode === 'external-tab-conflict' ||
+    storageBannerMode === 'external-tab-cleared' ||
+    storageBannerMode === 'concurrent-write-locked';
+  if (isConflict) {
+    if (msgSpan) msgSpan.textContent = t.storageConflictMsg;
+    if (recoverStorageBtn) {
+      recoverStorageBtn.hidden = false;
+      recoverStorageBtn.textContent = t.storageReloadBtn;
+    }
+  } else if (storageBannerMode === 'unsupported-future-schema-preserved') {
+    if (msgSpan) msgSpan.textContent = t.storageRecoveryMsg;
+    if (recoverStorageBtn) recoverStorageBtn.hidden = true;
+  } else {
+    if (msgSpan) msgSpan.textContent = t.storageRecoveryMsg;
+    if (recoverStorageBtn) {
+      recoverStorageBtn.hidden = false;
+      recoverStorageBtn.textContent = t.storageRecoverBtn;
+    }
+  }
+}
+
+if (recoverStorageBtn) {
+  recoverStorageBtn.onclick = async () => {
+    if (storageBannerMode === 'concurrent-write-locked') {
+      if (storageCtrl.hasWebLocks()) {
+        const unlocked = await storageCtrl.unlockOrphanLockAsync();
+        storageBannerMode = unlocked.needsRecovery ? unlocked.status : null;
+        state = cloneState(unlocked.state);
+      } else {
+        const reloaded = storageCtrl.reloadFromExternal();
+        state = cloneState(reloaded.state);
+        const remainingLock = storageCtrl.inspectLockRaw();
+        if (remainingLock !== null) {
+          inspectedOrphanLockRaw = remainingLock;
+          storageBannerMode = 'orphan-lock-confirm';
+        } else {
+          inspectedOrphanLockRaw = null;
+          storageBannerMode = reloaded.needsRecovery ? reloaded.status : null;
+        }
+      }
+      applyLoadedStateCleanly();
+      return;
+    }
+    if (storageBannerMode === 'orphan-lock-confirm') {
+      const unlocked = await storageCtrl.unlockOrphanLockAsync({
+        inspectedLockRaw: inspectedOrphanLockRaw,
+        confirmedOtherTabsClosed: true
+      });
+      inspectedOrphanLockRaw = null;
+      if (!unlocked.unlocked) {
+        storageBannerMode = 'concurrent-write-locked';
+        syncStorageBannerUi();
+        return;
+      }
+      storageBannerMode = unlocked.needsRecovery ? unlocked.status : null;
+      state = cloneState(unlocked.state);
+      applyLoadedStateCleanly();
+      return;
+    }
+    if (storageBannerMode === 'external-tab-conflict' || storageBannerMode === 'external-tab-cleared') {
+      const reloaded = storageCtrl.reloadFromExternal();
+      storageBannerMode = reloaded.needsRecovery ? reloaded.status : null;
+      state = cloneState(reloaded.state);
+      applyLoadedStateCleanly();
+      return;
+    }
+    const rec = await storageCtrl.recoverToDefaultsAsync({ allowOverwriteFutureSchema: false });
+    if (rec.reason === 'external-tab-recovered' && rec.externalState) {
+      storageBannerMode = null;
+      state = cloneState(rec.externalState);
+      applyLoadedStateCleanly();
+      return;
+    }
+    if (!rec.recovered) {
+      storageBannerMode = rec.reason;
+      syncStorageBannerUi();
+      return;
+    }
+    storageBannerMode = null;
+    state = cloneState(rec.state);
+    applyLoadedStateCleanly();
+    if (rec.mirrorSaved === false) {
+      showToast(messages[currentLang()].mirrorSyncWarn, { durationMs: 3200 });
+    }
+  };
+}
+
+function applyLoadedStateCleanly() {
+  rawQuickAmount = formatInputMyr(state.quickSen);
+  resetItemDraftsFromState();
+  nextItemId = Math.max(2, ...state.items.map(it => Number(it.id) || 0)) + 1;
+  CalculatorKit.clearCopyFallback(copyFallbackBox, copyFallbackArea);
+  historyStack.clear(captureHistorySnapshot());
+  syncInputsFromState();
+  renderItemRows();
+  syncStorageBannerUi();
+  setTab(state.tab);
+  renderCalculated();
+}
+
+function saveState() {
+  if (!isValidV2State(state)) return;
+  const seq = ++persistSeq;
+  storageCtrl.saveAsync(state).then(saveRes => {
+    if (seq !== persistSeq) return;
+    if (!saveRes.saved && saveRes.conflict) {
+      storageBannerMode = saveRes.reason;
+      syncStorageBannerUi();
+    } else if (saveRes.saved) {
+      if (
+        storageBannerMode === 'external-tab-conflict' ||
+        storageBannerMode === 'external-tab-cleared' ||
+        storageBannerMode === 'concurrent-write-locked'
+      ) {
+        storageBannerMode = null;
+        syncStorageBannerUi();
+      }
+      if (saveRes.mirrorSaved === false) {
+        showToast(messages[currentLang()].mirrorSyncWarn, { durationMs: 3200 });
+      }
+    }
+  });
+}
+
+function pushEditHistory(mergeKey = null) {
+  historyStack.push(captureHistorySnapshot(), 'edit', { mergeKey });
+  syncHistoryButtons();
+}
+
+function restoreHistorySnapshot(snap) {
+  if (!snap || !snap.state) return;
+  CalculatorKit.clearCopyFallback(copyFallbackBox, copyFallbackArea);
+  state = cloneState(snap.state);
+  rawQuickAmount = String(snap.rawQuickAmount ?? formatInputMyr(state.quickSen));
+  itemDrafts = new Map(Object.entries(snap.itemDrafts || {}).map(([k, v]) => [Number(k), { ...v }]));
+  for (const it of state.items) {
+    if (!itemDrafts.has(it.id)) {
+      itemDrafts.set(it.id, { qtyRaw: String(it.qty), unitRaw: formatInputMyr(it.unitSen) });
+    }
+  }
+  nextItemId = Math.max(2, ...state.items.map(it => Number(it.id) || 0)) + 1;
+  syncInputsFromState();
+  renderItemRows();
+  if (isCurrentInputValid()) saveState();
+  renderCalculated();
+}
+
+if (undoStepBtn) {
+  undoStepBtn.onclick = () => restoreHistorySnapshot(historyStack.undo());
+}
+if (redoStepBtn) {
+  redoStepBtn.onclick = () => restoreHistorySnapshot(historyStack.redo());
+}
+
+function evaluateCurrentRaw(t) {
+  const itemsWithDrafts = state.items.map(it => {
+    const draft = itemDrafts.get(it.id);
+    return {
+      ...it,
+      qtyRaw: draft ? draft.qtyRaw : String(it.qty),
+      unitRaw: draft ? draft.unitRaw : formatInputMyr(it.unitSen)
+    };
+  });
+  return evaluateStrictInvoice({
+    mode: state.mode,
+    direction: state.direction,
+    rateId: state.rateId,
+    quickRaw: rawQuickAmount,
+    quickDesc: t.defaultItemDesc,
+    items: itemsWithDrafts,
+    serviceCharge: state.serviceCharge,
+    exempt: state.exempt
+  });
+}
+
+function isCurrentInputValid() {
+  return evaluateCurrentRaw(messages[currentLang()]).actionsAllowed;
 }
 
 function setTab(tab) {
@@ -148,7 +460,7 @@ function setTab(tab) {
 }
 
 function syncInputsFromState() {
-  el('quickAmount').value = formatInputMyr(state.quickSen);
+  el('quickAmount').value = rawQuickAmount;
   el('optServiceCharge').checked = state.serviceCharge;
   el('optExempt').checked = state.exempt;
   el('supplierName').value = state.supplierName;
@@ -168,8 +480,12 @@ function renderItemRows() {
   list.textContent = '';
 
   state.items.forEach((item, index) => {
+    const draft = itemDrafts.get(item.id) || { qtyRaw: String(item.qty), unitRaw: formatInputMyr(item.unitSen) };
+    itemDrafts.set(item.id, draft);
+
     const row = document.createElement('div');
     row.className = 'item-row';
+    row.dataset.itemId = String(item.id);
 
     const descInput = document.createElement('input');
     descInput.type = 'text';
@@ -180,7 +496,8 @@ function renderItemRows() {
     descInput.oninput = () => {
       item.desc = descInput.value.slice(0, 140);
       isDirty = true;
-      saveState();
+      pushEditHistory(`item-desc-${item.id}`);
+      if (isCurrentInputValid()) saveState();
       renderCalculated();
     };
 
@@ -192,19 +509,25 @@ function renderItemRows() {
     const qtySpan = document.createElement('span');
     qtySpan.textContent = t.itemQtyLabel;
     const qtyInput = document.createElement('input');
-    qtyInput.type = 'number';
+    qtyInput.type = 'text';
     qtyInput.size = 1;
-    qtyInput.min = '0.01';
-    qtyInput.max = '99999';
-    qtyInput.step = '1';
     qtyInput.inputMode = 'decimal';
+    qtyInput.autocomplete = 'off';
     qtyInput.dir = 'ltr';
-    qtyInput.value = String(item.qty);
+    qtyInput.dataset.itemField = 'qty';
+    qtyInput.dataset.itemId = String(item.id);
+    qtyInput.value = draft.qtyRaw;
     qtyInput.oninput = () => {
-      const q = Number(qtyInput.value);
-      item.qty = Number.isFinite(q) && q > 0 ? Math.min(99999, Math.round(q * 1000) / 1000) : 1;
+      draft.qtyRaw = qtyInput.value;
+      const check = parseQtyMilliStrict(qtyInput.value);
+      qtyInput.setAttribute('aria-invalid', String(!check.ok));
+      if (check.ok) {
+        item.qty = Number(check.value) / 1000;
+      }
       isDirty = true;
-      saveState();
+      CalculatorKit.clearCopyFallback(copyFallbackBox, copyFallbackArea);
+      pushEditHistory(`item-qty-${item.id}`);
+      if (isCurrentInputValid()) saveState();
       renderCalculated();
     };
     qtyLabel.append(qtySpan, qtyInput);
@@ -214,18 +537,25 @@ function renderItemRows() {
     const unitSpan = document.createElement('span');
     unitSpan.textContent = t.itemUnitLabel;
     const unitInput = document.createElement('input');
-    unitInput.type = 'number';
+    unitInput.type = 'text';
     unitInput.size = 1;
-    unitInput.min = '0';
-    unitInput.max = '1000000000';
-    unitInput.step = '0.01';
     unitInput.inputMode = 'decimal';
+    unitInput.autocomplete = 'off';
     unitInput.dir = 'ltr';
-    unitInput.value = formatInputMyr(item.unitSen);
+    unitInput.dataset.itemField = 'unit';
+    unitInput.dataset.itemId = String(item.id);
+    unitInput.value = draft.unitRaw;
     unitInput.oninput = () => {
-      item.unitSen = myrToSen(unitInput.value, 0);
+      draft.unitRaw = unitInput.value;
+      const check = parseMyrSenStrict(unitInput.value);
+      unitInput.setAttribute('aria-invalid', String(!check.ok));
+      if (check.ok) {
+        item.unitSen = check.value;
+      }
       isDirty = true;
-      saveState();
+      CalculatorKit.clearCopyFallback(copyFallbackBox, copyFallbackArea);
+      pushEditHistory(`item-unit-${item.id}`);
+      if (isCurrentInputValid()) saveState();
       renderCalculated();
     };
     unitLabel.append(unitSpan, unitInput);
@@ -247,7 +577,9 @@ function renderItemRows() {
     rateSel.onchange = () => {
       item.rateId = rateSel.value;
       isDirty = true;
-      saveState();
+      CalculatorKit.clearCopyFallback(copyFallbackBox, copyFallbackArea);
+      pushEditHistory();
+      if (isCurrentInputValid()) saveState();
       renderCalculated();
     };
     rateLabel.append(rateSpan, rateSel);
@@ -260,11 +592,23 @@ function renderItemRows() {
     rmBtn.disabled = state.items.length <= 1;
     rmBtn.onclick = () => {
       if (state.items.length <= 1) return;
+      const prevSnap = captureHistorySnapshot();
+      const removed = state.items[index];
       state.items.splice(index, 1);
+      itemDrafts.delete(removed.id);
       isDirty = true;
-      saveState();
+      CalculatorKit.clearCopyFallback(copyFallbackBox, copyFallbackArea);
+      pushEditHistory();
+      if (isCurrentInputValid()) saveState();
       renderItemRows();
       renderCalculated();
+      showToast(t.itemRemoved, {
+        durationMs: 4000,
+        onUndo: () => {
+          pushEditHistory();
+          restoreHistorySnapshot(prevSnap);
+        }
+      });
     };
 
     sub.append(qtyLabel, unitLabel, rateLabel, rmBtn);
@@ -284,56 +628,56 @@ function getRatePillText(inv, t) {
   return t.pillExempt;
 }
 
+function syncItemValidationMarks() {
+  for (const input of document.querySelectorAll('#itemsList input[data-item-field]')) {
+    const field = input.dataset.itemField;
+    const ok = field === 'qty'
+      ? parseQtyMilliStrict(input.value).ok
+      : parseMyrSenStrict(input.value).ok;
+    input.setAttribute('aria-invalid', String(!ok));
+  }
+}
+
+function setOutputActionButtons(canIssue, quickInputValid) {
+  el('printBtn').disabled = !canIssue;
+  el('copyBtn').disabled = !canIssue;
+  el('copyQuickBtn').disabled = !canIssue;
+  el('csvBtn').disabled = !canIssue;
+  el('amountDown').disabled = !quickInputValid;
+  el('amountUp').disabled = !quickInputValid;
+}
+
 function renderCalculated() {
   const t = messages[currentLang()];
-  const inv = calculateInvoice({
-    mode: state.mode,
-    direction: state.direction,
-    rateId: state.rateId,
-    quickSen: state.quickSen,
-    quickDesc: t.defaultItemDesc,
-    items: state.items,
-    serviceCharge: state.serviceCharge,
-    exempt: state.exempt
-  });
+  const evalRes = evaluateCurrentRaw(t);
+  const quickCheck = parseMyrSenStrict(rawQuickAmount);
 
-  // Update toggles & pressed states
+  // Mode, direction & visibility
   el('modeQuickBtn').setAttribute('aria-pressed', String(state.mode === 'quick'));
   el('modeItemsBtn').setAttribute('aria-pressed', String(state.mode === 'items'));
   el('quickAmountWrap').hidden = state.mode !== 'quick';
+  el('globalRateWrap').hidden = state.mode === 'items';
   el('itemsWrap').hidden = state.mode !== 'items';
 
   el('dirExclBtn').setAttribute('aria-pressed', String(state.direction === 'excl'));
   el('dirInclBtn').setAttribute('aria-pressed', String(state.direction === 'incl'));
+
+  const isInclDir = state.direction === 'incl';
+  el('quickAmountLabel').textContent = isInclDir ? t.amountLabelIncl : t.amountLabelExcl;
 
   for (const btn of document.querySelectorAll('.rate-btn')) {
     btn.setAttribute('aria-pressed', String(!state.exempt && btn.dataset.rate === state.rateId));
     btn.disabled = state.mode === 'items' || state.exempt;
   }
 
-  // Service charge option only applies when service tax is active and not exempt
-  const scCheckbox = el('optServiceCharge');
-  const hasService = !inv.exempt && inv.lines.some(l => l.category === 'service');
-  scCheckbox.disabled = !hasService;
+  // Preset active highlight
+  for (const btn of document.querySelectorAll('.preset-btn')) {
+    const pSen = Number(btn.dataset.preset) * 100;
+    btn.setAttribute('aria-pressed', String(quickCheck.ok && quickCheck.value === pSen));
+  }
 
   // Law review due banner (R130)
   el('lawReviewBanner').hidden = !isLawReviewDue(new Date(), LAW_META);
-
-  // Hero card
-  const isInclDir = state.direction === 'incl';
-  el('heroTitle').textContent = isInclDir ? t.heroTitleExcl : t.heroTitleIncl;
-  el('heroOutput').textContent = formatMyr(isInclDir ? inv.baseSen : inv.totalSen);
-  el('ratePill').textContent = getRatePillText(inv, t);
-  el('dirPill').textContent = isInclDir ? t.dirIncl : t.dirExcl;
-
-  el('bdBaseVal').textContent = formatMyr(inv.baseSen);
-  el('bdScCell').hidden = inv.serviceChargeSen === 0;
-  el('bdScVal').textContent = formatMyr(inv.serviceChargeSen);
-  el('bdSstLabel').textContent = inv.isMixedRates
-    ? `${t.bdSst}`
-    : `${t.bdSst} (${inv.primaryRatePct}%)`;
-  el('bdSstVal').textContent = formatMyr(inv.sstSen);
-  el('bdTotalVal').textContent = formatMyr(inv.totalSen);
 
   // SST Reg No validation hint
   const sstCheck = validateSstNo(state.supplierSstNo);
@@ -349,7 +693,88 @@ function renderCalculated() {
   const dueDate = addDaysUtc(state.issueDate, state.dueDays);
   el('dueDateDisplay').textContent = dueDate;
 
+  // Input validity marks
+  el('quickAmount').setAttribute('aria-invalid', String(state.mode === 'quick' && !quickCheck.ok));
+  el('quickAmountError').hidden = !(state.mode === 'quick' && !quickCheck.ok);
+
+  if (state.mode === 'items') {
+    syncItemValidationMarks();
+  }
+  const itemsInvalid = state.mode === 'items' && !evalRes.actionsAllowed;
+  el('itemsError').hidden = !itemsInvalid;
+  if (itemsInvalid) {
+    el('itemsError').textContent = evalRes.reason === 'line-total-overflow'
+      ? t.lineOverflowHint
+      : t.itemInvalidHint;
+  }
+
+  // Strict retraction on invalid inputs (MY-SST-INVOICE-P1-001)
+  if (!evalRes.actionsAllowed || !evalRes.invoice || !evalRes.snapshot) {
+    lastEval = null;
+    el('heroCard').hidden = true;
+    el('invoiceSheet').hidden = true;
+    el('invalidDraftCard').hidden = false;
+    el('printBlockedNote').hidden = false;
+    el('draftBlockedReason').textContent = evalRes.reason === 'line-total-overflow'
+      ? t.lineOverflowHint
+      : t.draftBlockedSummary;
+    setOutputActionButtons(false, quickCheck.ok);
+    CalculatorKit.clearCopyFallback(copyFallbackBox, copyFallbackArea);
+    syncHistoryButtons();
+    return;
+  }
+
+  const inv = evalRes.invoice;
+  lastEval = evalRes;
+  const canIssue = Boolean(evalRes.canIssueInvoice);
+
+  // Service charge option applies only when service tax is active and not exempt
+  const scCheckbox = el('optServiceCharge');
+  const hasService = !inv.exempt && inv.lines.some(l => l.category === 'service');
+  scCheckbox.disabled = !hasService;
+
+  // Show hero KPI; block A4 invoice sheet / print / copy / CSV on zero-value invoice
+  el('invalidDraftCard').hidden = true;
+  el('heroCard').hidden = false;
+  el('zeroInvoiceHint').hidden = canIssue;
+  el('invoiceSheet').hidden = !canIssue;
+  el('printBlockedNote').hidden = canIssue;
+  setOutputActionButtons(canIssue, quickCheck.ok);
+
+  el('heroTitle').textContent = isInclDir ? t.heroTitleExcl : t.heroTitleIncl;
+  el('heroOutput').textContent = formatMyr(isInclDir ? inv.baseSen : inv.totalSen);
+  el('ratePill').textContent = getRatePillText(inv, t);
+  el('dirPill').textContent = isInclDir ? t.dirIncl : t.dirExcl;
+
+  el('bdBaseVal').textContent = formatMyr(inv.baseSen);
+  el('bdScCell').hidden = inv.serviceChargeSen === 0;
+  el('bdScVal').textContent = formatMyr(inv.serviceChargeSen);
+  el('bdSstLabel').textContent = inv.isMixedRates
+    ? `${t.bdSst}`
+    : `${t.bdSst} (${inv.primaryRatePct}%)`;
+  el('bdSstVal').textContent = formatMyr(inv.sstSen);
+  el('bdTotalVal').textContent = formatMyr(inv.totalSen);
+
+  // Formula & statutory trace
+  el('traceRuleVal').textContent = `${evalRes.snapshot.ruleSetId} · ${evalRes.snapshot.evaluationDate}`;
+  if (inv.isMixedRates) {
+    el('traceFormulaVal').textContent = isInclDir
+      ? 'Per-line: taxable = round(total / (1+r)); SST = total − taxable'
+      : 'Per-line: SST = round((base + SC) × r); sum in sen';
+  } else if (inv.serviceChargeSen > 0) {
+    el('traceFormulaVal').textContent = isInclDir
+      ? `taxable = round(total / (1+${inv.primaryRatePct}%)); base = round(taxable / 1.10)`
+      : `SC = round(base × 10%); SST = round((base + SC) × ${inv.primaryRatePct}%)`;
+  } else {
+    el('traceFormulaVal').textContent = isInclDir
+      ? `base = round(total × 100 / ${100 + inv.primaryRatePct}); SST = total − base`
+      : `SST = round(base × ${inv.primaryRatePct} / 100)`;
+  }
+
   // A4 Invoice Preview
+  const hasRealSupplier = Boolean(state.supplierName.trim());
+  const hasRealCustomer = Boolean(state.customerName.trim());
+  el('docDraftBadge').hidden = hasRealSupplier && hasRealCustomer;
   el('docSupplierName').textContent = state.supplierName.trim() || t.defaultSupplier;
   const sstLine = el('docSupplierSst');
   if (sstCheck.normalized) {
@@ -370,6 +795,7 @@ function renderCalculated() {
 
   const tbody = el('docItemsBody');
   tbody.textContent = '';
+  const formatGroupedNum = sen => formatMyr(sen).replace(/^(-?)RM /, '$1');
   for (const line of inv.lines) {
     const tr = document.createElement('tr');
     const tdDesc = document.createElement('td');
@@ -382,13 +808,13 @@ function renderCalculated() {
     const unitExclSen = line.direction === 'incl'
       ? (line.qty > 0 ? Math.round(line.baseSen / line.qty) : line.baseSen)
       : line.unitSen;
-    tdUnit.textContent = formatInputMyr(unitExclSen);
+    tdUnit.textContent = formatGroupedNum(unitExclSen);
     const tdTax = document.createElement('td');
     tdTax.className = 'num';
     tdTax.textContent = `${line.ratePct}%`;
     const tdAmt = document.createElement('td');
     tdAmt.className = 'num';
-    tdAmt.textContent = formatInputMyr(line.baseSen);
+    tdAmt.textContent = formatGroupedNum(line.baseSen);
     tr.append(tdDesc, tdQty, tdUnit, tdTax, tdAmt);
     tbody.append(tr);
   }
@@ -419,20 +845,13 @@ function renderCalculated() {
   const notesText = state.invoiceNotes.trim();
   el('docNotesWrap').hidden = !notesText;
   el('docNotesVal').textContent = notesText;
+  syncHistoryButtons();
 }
 
 function buildSummaryText() {
+  if (!lastEval || !lastEval.canIssueInvoice || !lastEval.invoice) return '';
   const t = messages[currentLang()];
-  const inv = calculateInvoice({
-    mode: state.mode,
-    direction: state.direction,
-    rateId: state.rateId,
-    quickSen: state.quickSen,
-    quickDesc: t.defaultItemDesc,
-    items: state.items,
-    serviceCharge: state.serviceCharge,
-    exempt: state.exempt
-  });
+  const inv = lastEval.invoice;
   const lines = [
     `${t.appTitle} (${LAW_META.region} · ${LAW_META.taxYear})`,
     `${t.docInvNo}: ${state.invoiceNo || 'INV-2026-001'} (${state.issueDate})`,
@@ -450,30 +869,22 @@ function buildSummaryText() {
   return lines.join('\n');
 }
 
-async function copyTextWithToast(text, successMsg) {
-  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast(successMsg);
-      return true;
-    } catch {}
-  }
-  try {
-    const area = document.createElement('textarea');
-    area.value = text;
-    area.setAttribute('readonly', '');
-    area.style.position = 'fixed';
-    area.style.opacity = '0';
-    document.body.append(area);
-    area.select();
-    const ok = document.execCommand('copy');
-    area.remove();
-    showToast(ok ? successMsg : messages[currentLang()].shareFailed);
-    return ok;
-  } catch {
-    showToast(messages[currentLang()].shareFailed);
-    return false;
-  }
+async function copySummaryGuarded() {
+  if (!lastEval || !lastEval.canIssueInvoice || !lastEval.snapshot) return;
+  const expectedRevision = lastEval.snapshot.revision;
+  const t = messages[currentLang()];
+  const text = buildSummaryText();
+  const res = await CalculatorKit.copyTextWithFallback(text, {
+    fallbackContainer: copyFallbackBox,
+    fallbackTextarea: copyFallbackArea,
+    isCurrentRevision: () => Boolean(lastEval?.canIssueInvoice && lastEval?.snapshot?.revision === expectedRevision)
+  });
+  if (res.method === 'stale-revision-aborted') return;
+  showToast(res.ok ? t.copiedSummary : t.copyFallback);
+}
+
+if (closeCopyFallbackBtn) {
+  closeCopyFallbackBtn.onclick = () => CalculatorKit.clearCopyFallback(copyFallbackBox, copyFallbackArea);
 }
 
 function translate() {
@@ -484,7 +895,12 @@ function translate() {
   language.options[0].textContent = t.auto;
   language.value = choice || 'auto';
   for (const id of ['language', 'help', 'close']) el(id).setAttribute('aria-label', t[id]);
-  for (const node of document.querySelectorAll('[data-text]')) node.textContent = t[node.dataset.text];
+  if (undoStepBtn) undoStepBtn.setAttribute('aria-label', t.undoAction);
+  if (redoStepBtn) redoStepBtn.setAttribute('aria-label', t.redoAction);
+  for (const node of document.querySelectorAll('[data-text]')) {
+    const key = node.dataset.text;
+    if (Object.hasOwn(t, key)) node.textContent = t[key];
+  }
   const moreApps = el('moreApps');
   if (moreApps) moreApps.setAttribute('aria-label', t.moreAppsAria);
   const fb = el('feedback');
@@ -493,6 +909,7 @@ function translate() {
     const params = new URLSearchParams({ app: 'my-sst-invoice', v: ver, lang: code });
     fb.setAttribute('href', 'https://peterkuo.github.io/webApps/feedback/?' + params.toString());
   }
+  syncStorageBannerUi();
   if (state.mode === 'items') renderItemRows();
   renderCalculated();
 }
@@ -512,7 +929,10 @@ language.onchange = () => {
 };
 
 window.addEventListener('languagechange', () => { if (!choice) translate(); });
-el('help').onclick = () => dialog.showModal();
+el('help').onclick = () => {
+  hideToast();
+  dialog.showModal();
+};
 
 const shareBtn = el('share');
 if (shareBtn) {
@@ -529,7 +949,8 @@ if (shareBtn) {
         if (err && err.name === 'AbortError') return;
       }
     }
-    await copyTextWithToast(summary, t.shareCopied);
+    const copyRes = await CalculatorKit.copyTextWithFallback(summary);
+    showToast(copyRes.ok ? t.shareCopied : t.shareFailed);
   };
 }
 
@@ -538,30 +959,38 @@ el('tabCalc').onclick = () => setTab('calc');
 el('tabDetails').onclick = () => setTab('details');
 el('tabPreview').onclick = () => setTab('preview');
 
-// Mode & direction
+// Mode & direction (never clears invalid raw input!)
 el('modeQuickBtn').onclick = () => {
   state.mode = 'quick';
   isDirty = true;
-  saveState();
+  CalculatorKit.clearCopyFallback(copyFallbackBox, copyFallbackArea);
+  pushEditHistory();
+  if (isCurrentInputValid()) saveState();
   renderCalculated();
 };
 el('modeItemsBtn').onclick = () => {
   state.mode = 'items';
   isDirty = true;
-  saveState();
+  CalculatorKit.clearCopyFallback(copyFallbackBox, copyFallbackArea);
+  pushEditHistory();
+  if (isCurrentInputValid()) saveState();
   renderItemRows();
   renderCalculated();
 };
 el('dirExclBtn').onclick = () => {
   state.direction = 'excl';
   isDirty = true;
-  saveState();
+  CalculatorKit.clearCopyFallback(copyFallbackBox, copyFallbackArea);
+  pushEditHistory();
+  if (isCurrentInputValid()) saveState();
   renderCalculated();
 };
 el('dirInclBtn').onclick = () => {
   state.direction = 'incl';
   isDirty = true;
-  saveState();
+  CalculatorKit.clearCopyFallback(copyFallbackBox, copyFallbackArea);
+  pushEditHistory();
+  if (isCurrentInputValid()) saveState();
   renderCalculated();
 };
 
@@ -570,37 +999,61 @@ for (const btn of document.querySelectorAll('.rate-btn')) {
   btn.onclick = () => {
     state.rateId = btn.dataset.rate;
     isDirty = true;
-    saveState();
+    CalculatorKit.clearCopyFallback(copyFallbackBox, copyFallbackArea);
+    pushEditHistory();
+    if (isCurrentInputValid()) saveState();
     renderCalculated();
   };
 }
 
-// Quick amount & presets
+// Quick amount & presets (strict raw preservation)
 el('quickAmount').oninput = () => {
-  state.quickSen = myrToSen(el('quickAmount').value, 0);
+  rawQuickAmount = el('quickAmount').value;
+  const check = parseMyrSenStrict(rawQuickAmount);
+  if (check.ok) {
+    state.quickSen = check.value;
+    saveState();
+  }
   isDirty = true;
-  saveState();
+  CalculatorKit.clearCopyFallback(copyFallbackBox, copyFallbackArea);
+  pushEditHistory('quick-amount');
   renderCalculated();
 };
 el('amountDown').onclick = () => {
-  state.quickSen = Math.max(0, state.quickSen - 5000);
-  el('quickAmount').value = formatInputMyr(state.quickSen);
+  const check = parseMyrSenStrict(rawQuickAmount);
+  if (!check.ok) return;
+  const next = Math.max(0, check.value - 5000);
+  state.quickSen = next;
+  rawQuickAmount = formatInputMyr(next);
+  el('quickAmount').value = rawQuickAmount;
   isDirty = true;
+  CalculatorKit.clearCopyFallback(copyFallbackBox, copyFallbackArea);
+  pushEditHistory();
   saveState();
   renderCalculated();
 };
 el('amountUp').onclick = () => {
-  state.quickSen = clampSen(state.quickSen + 5000, state.quickSen);
-  el('quickAmount').value = formatInputMyr(state.quickSen);
+  const check = parseMyrSenStrict(rawQuickAmount);
+  if (!check.ok) return;
+  const next = clampSen(check.value + 5000, check.value);
+  state.quickSen = next;
+  rawQuickAmount = formatInputMyr(next);
+  el('quickAmount').value = rawQuickAmount;
   isDirty = true;
+  CalculatorKit.clearCopyFallback(copyFallbackBox, copyFallbackArea);
+  pushEditHistory();
   saveState();
   renderCalculated();
 };
 for (const btn of document.querySelectorAll('.preset-btn')) {
   btn.onclick = () => {
-    state.quickSen = clampSen(Number(btn.dataset.preset) * 100, 100000);
-    el('quickAmount').value = formatInputMyr(state.quickSen);
+    const next = clampSen(Number(btn.dataset.preset) * 100, 100000);
+    state.quickSen = next;
+    rawQuickAmount = formatInputMyr(next);
+    el('quickAmount').value = rawQuickAmount;
     isDirty = true;
+    CalculatorKit.clearCopyFallback(copyFallbackBox, copyFallbackArea);
+    pushEditHistory();
     saveState();
     renderCalculated();
   };
@@ -609,9 +1062,13 @@ for (const btn of document.querySelectorAll('.preset-btn')) {
 // Add item
 el('addItemBtn').onclick = () => {
   if (state.items.length >= 50) return;
-  state.items.push({ id: nextItemId++, desc: '', qty: 1, unitSen: 50000, rateId: state.rateId });
+  const newId = nextItemId++;
+  state.items.push({ id: newId, desc: '', qty: 1, unitSen: 50000, rateId: state.rateId });
+  itemDrafts.set(newId, { qtyRaw: '1', unitRaw: '500.00' });
   isDirty = true;
-  saveState();
+  CalculatorKit.clearCopyFallback(copyFallbackBox, copyFallbackArea);
+  pushEditHistory();
+  if (isCurrentInputValid()) saveState();
   renderItemRows();
   renderCalculated();
 };
@@ -620,13 +1077,17 @@ el('addItemBtn').onclick = () => {
 el('optServiceCharge').onchange = () => {
   state.serviceCharge = el('optServiceCharge').checked;
   isDirty = true;
-  saveState();
+  CalculatorKit.clearCopyFallback(copyFallbackBox, copyFallbackArea);
+  pushEditHistory();
+  if (isCurrentInputValid()) saveState();
   renderCalculated();
 };
 el('optExempt').onchange = () => {
   state.exempt = el('optExempt').checked;
   isDirty = true;
-  saveState();
+  CalculatorKit.clearCopyFallback(copyFallbackBox, copyFallbackArea);
+  pushEditHistory();
+  if (isCurrentInputValid()) saveState();
   renderCalculated();
 };
 
@@ -644,28 +1105,31 @@ for (const [domId, field, maxLen] of detailBindings) {
   el(domId).oninput = () => {
     state[field] = el(domId).value.slice(0, maxLen);
     isDirty = true;
-    saveState();
+    pushEditHistory(`detail-${field}`);
+    if (isCurrentInputValid()) saveState();
     renderCalculated();
   };
 }
 el('issueDate').onchange = () => {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(el('issueDate').value)) {
+  if (CalculatorKit.parseStrictIsoDate(el('issueDate').value).status === 'ok') {
     state.issueDate = el('issueDate').value;
     isDirty = true;
-    saveState();
+    pushEditHistory();
+    if (isCurrentInputValid()) saveState();
     renderCalculated();
   }
 };
 el('dueTerms').onchange = () => {
   state.dueDays = Number(el('dueTerms').value) || 0;
   isDirty = true;
-  saveState();
+  pushEditHistory();
+  if (isCurrentInputValid()) saveState();
   renderCalculated();
 };
 
 // Load Sample & Reset with Undo
 el('loadSampleBtn').onclick = () => {
-  const prev = cloneState(state);
+  const prevSnap = captureHistorySnapshot();
   const t = messages[currentLang()];
   state = {
     ...defaultState(),
@@ -691,7 +1155,11 @@ el('loadSampleBtn').onclick = () => {
     invoiceNotes: 'Maybank 5140-1234-5678 · Ref: INV-2026-088'
   };
   nextItemId = 3;
+  rawQuickAmount = formatInputMyr(state.quickSen);
+  resetItemDraftsFromState();
   isDirty = true;
+  CalculatorKit.clearCopyFallback(copyFallbackBox, copyFallbackArea);
+  pushEditHistory();
   saveState();
   syncInputsFromState();
   renderItemRows();
@@ -699,20 +1167,21 @@ el('loadSampleBtn').onclick = () => {
   showToast(t.sampleLoaded, {
     durationMs: 4000,
     onUndo: () => {
-      state = prev;
-      saveState();
-      syncInputsFromState();
-      renderItemRows();
-      renderCalculated();
+      pushEditHistory();
+      restoreHistorySnapshot(prevSnap);
     }
   });
 };
 
 el('resetBtn').onclick = () => {
-  const prev = cloneState(state);
+  const prevSnap = captureHistorySnapshot();
   const t = messages[currentLang()];
   state = { ...defaultState(), tab: state.tab, quickSen: 0 };
+  rawQuickAmount = '0.00';
+  resetItemDraftsFromState();
   isDirty = false;
+  CalculatorKit.clearCopyFallback(copyFallbackBox, copyFallbackArea);
+  pushEditHistory();
   saveState();
   syncInputsFromState();
   renderItemRows();
@@ -720,33 +1189,36 @@ el('resetBtn').onclick = () => {
   showToast(t.resetDone, {
     durationMs: 4000,
     onUndo: () => {
-      state = prev;
       isDirty = true;
-      saveState();
-      syncInputsFromState();
-      renderItemRows();
-      renderCalculated();
+      pushEditHistory();
+      restoreHistorySnapshot(prevSnap);
     }
   });
 };
 
-// Print, Copy, Export CSV
-el('printBtn').onclick = () => window.print();
-el('copyBtn').onclick = () => copyTextWithToast(buildSummaryText(), messages[currentLang()].copiedSummary);
-el('copyQuickBtn').onclick = () => copyTextWithToast(buildSummaryText(), messages[currentLang()].copiedSummary);
+// Guarded Print, Copy, Export CSV
+window.addEventListener('beforeprint', () => {
+  const canIssue = Boolean(lastEval && lastEval.canIssueInvoice && lastEval.snapshot);
+  el('invoiceSheet').hidden = !canIssue;
+  el('printBlockedNote').hidden = canIssue;
+});
+
+el('printBtn').onclick = () => {
+  if (!lastEval || !lastEval.canIssueInvoice || !lastEval.snapshot) return;
+  CalculatorKit.triggerGuardedPrint(
+    { actionsAllowed: true, snapshot: lastEval.snapshot },
+    () => {
+      el('invoiceSheet').hidden = false;
+      el('printBlockedNote').hidden = true;
+    }
+  );
+};
+el('copyBtn').onclick = copySummaryGuarded;
+el('copyQuickBtn').onclick = copySummaryGuarded;
 el('csvBtn').onclick = () => {
+  if (!lastEval || !lastEval.canIssueInvoice || !lastEval.invoice) return;
   const t = messages[currentLang()];
-  const inv = calculateInvoice({
-    mode: state.mode,
-    direction: state.direction,
-    rateId: state.rateId,
-    quickSen: state.quickSen,
-    quickDesc: t.defaultItemDesc,
-    items: state.items,
-    serviceCharge: state.serviceCharge,
-    exempt: state.exempt
-  });
-  const csv = buildInvoiceCsv(inv, {
+  const csv = buildInvoiceCsv(lastEval.invoice, {
     invoiceNo: state.invoiceNo,
     issueDate: state.issueDate,
     dueDate: addDaysUtc(state.issueDate, state.dueDays),
@@ -765,6 +1237,36 @@ el('csvBtn').onclick = () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   showToast(t.csvExported);
 };
+
+// Keyboard shortcuts (? Help, Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y Undo/Redo)
+document.addEventListener('keydown', event => {
+  const tag = document.activeElement?.tagName;
+  const inEditable = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  if (event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    if (inEditable || dialog.open) return;
+    event.preventDefault();
+    hideToast();
+    dialog.showModal();
+    return;
+  }
+  if (!inEditable && !dialog.open && (event.ctrlKey || event.metaKey) && !event.altKey) {
+    const k = event.key.toLowerCase();
+    if (k === 'z' && !event.shiftKey && historyStack.canUndo()) {
+      event.preventDefault();
+      restoreHistorySnapshot(historyStack.undo());
+    } else if (((k === 'z' && event.shiftKey) || k === 'y') && historyStack.canRedo()) {
+      event.preventDefault();
+      restoreHistorySnapshot(historyStack.redo());
+    }
+  }
+});
+
+window.addEventListener('error', () => {
+  showToast('Unexpected error. Use Reset if display looks wrong.', { durationMs: 3000 });
+});
+window.addEventListener('unhandledrejection', () => {
+  showToast('Unexpected error. Use Reset if display looks wrong.', { durationMs: 3000 });
+});
 
 // Initialize
 syncInputsFromState();
